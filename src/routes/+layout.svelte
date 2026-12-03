@@ -1,8 +1,19 @@
 <script lang="ts">
 	import '../app.css';
 	import { base } from '$app/paths';
+	import { afterNavigate } from '$app/navigation';
 	import { page } from '$app/stores';
 	import Cursor from '$lib/components/Cursor.svelte';
+
+	// GA4: page_view は初回ロードも含めここから明示送信 (app.html 側は send_page_view: false)。
+	afterNavigate(({ to }) => {
+		const gtag = (window as any).gtag;
+		if (typeof gtag !== 'function' || !to) return;
+		gtag('event', 'page_view', {
+			page_location: to.url.href,
+			page_title: document.title
+		});
+	});
 
 	// ホーム (= 宇宙) はそれ自身で全画面。ヘッダー/フッターは規約ページだけに出す。
 	$: isHome =
