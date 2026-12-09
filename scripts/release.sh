@@ -21,7 +21,7 @@ ENTRY_FILE="index.html"   # file that must exist in OUTPUT_DIR after the build
 PRODUCTION_BRANCH="main"
 # Pin the bitboxx account ID here once it is confirmed. While empty, the ID
 # from CLOUDFLARE_ACCOUNT_ID_BITBOXX is used after an API access check.
-EXPECTED_ACCOUNT_ID=""
+EXPECTED_ACCOUNT_ID="d8657b3e81ef78b1628246f4bc7d5cec"
 # Accounts this repo must never deploy to (Facetherapie).
 FORBIDDEN_ACCOUNT_IDS="4c341c70833123891d3c50ceaa0afb10"
 WRANGLER="npx --yes wrangler@4.172.1"
