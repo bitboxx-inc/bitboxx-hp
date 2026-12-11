@@ -10,11 +10,14 @@ export default {
 					200: '#ECEBE7',
 					300: '#D9D8D2'
 				},
+				// ink は CSS 変数経由 — ホーム (夜の宇宙) では明色に反転する (app.css の .theme-night)。
 				ink: {
-					DEFAULT: '#111014',
+					DEFAULT: 'rgb(var(--ink-rgb) / <alpha-value>)',
 					700: '#2A272F',
 					500: '#4B4752'
 				},
+				// ink の上に乗る面の色 (塗りボタンの文字など)。ink と対で反転する。
+				paper: 'rgb(var(--paper-rgb) / <alpha-value>)',
 				// アクセントは #FF2630 のみ (FF + 26 + 30 — 役員誕生日由来)。差し替え不可。
 				sakura: {
 					DEFAULT: '#FF2630',

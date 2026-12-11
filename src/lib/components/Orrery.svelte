@@ -18,12 +18,12 @@
 	 * ラベルが実 DOM ボタンになりクリック / Enter で「着陸」= カメラがその惑星へ寄り、
 	 * 'select' を上位へ送る。
 	 *
-	 * 環境は RoomEnvironment を PMREM したものでクロムのリングに反射を与える。
+	 * 表現 (BH01): 暗い星空に、縁が発光する半透明の立体。ライト・環境マップは使わず、
+	 * フレネルのシェーダ + 加算合成の稜線 + 光暈スプライトで「光そのもの」として描く。
 	 */
 	import { createEventDispatcher, onMount } from 'svelte';
 	import * as THREE from 'three';
 	import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-	import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 
 	export let items: OrreryItem[] = [];
 
@@ -50,72 +50,223 @@
 	onMount(() => {
 		const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+		// ── 表現の調整値 (BH01: 「3D Story」系の暗い星空 + 発光する半透明の立体) ──
+		// 比較撮影用に window.__orreryTune で上書きできる (本番では未定義 → 既定値)。
+		const TINTS: Record<string, { rim: number; core: number; halo: number }> = {
+			steel: { rim: 0xa4bdf0, core: 0x0e1530, halo: 0x5a76bd }, // 既定: 灰みの青。夜気に近い
+			deep: { rim: 0x6f95f5, core: 0x0c1844, halo: 0x3557c4 }, // 濃い群青
+			ice: { rim: 0xd2e0f7, core: 0x141a28, halo: 0x8796b8 } // ほぼ白の淡青
+		};
+		const tune = ((window as unknown as { __orreryTune?: { glow?: number; tint?: string } })
+			.__orreryTune ?? {}) as { glow?: number; tint?: string };
+		const GLOW = Math.max(0.2, Math.min(2, tune.glow ?? 1));
+		const TINT = TINTS[tune.tint ?? 'steel'] ?? TINTS.steel;
+		const WARM = 0xffd8b4; // 中心の芯だけ暖色 (参照の「花芯」の温度)。赤 #FF2630 とは別系統。
+
 		// ── レンダラ ──
-		const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+		// 不透明キャンバス — 背景の夜もここで塗る。透過キャンバスに加算合成すると α が 1 に
+		// 振り切れて下地の CSS グラデーションを黒く抜いてしまうため (合成も 1 枚で済み軽い)。
+		const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+		renderer.setClearColor(0x04050a, 1);
 		renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-		renderer.toneMapping = THREE.ACESFilmicToneMapping;
-		renderer.toneMappingExposure = 1.08;
 		renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 		const scene = new THREE.Scene();
-		// 霧で奥行き — 中央は鮮明、遠いリングや星は銀の空間へ溶ける
-		scene.fog = new THREE.Fog(0xe7e6ea, 14, 34);
 		const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 200);
+		const small = Math.min(window.innerWidth, window.innerHeight) < 720;
 
-		// 環境マップ (クロムの反射用)
-		const pmrem = new THREE.PMREMGenerator(renderer);
-		const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
-		scene.environment = envRT.texture;
+		// 共有 uniform — 時間 (瞬き・呼吸) と画素密度
+		const uTime = { value: 0 };
+		const uPR = { value: renderer.getPixelRatio() };
 
-		// ── ライト ── 主光源はユーザー側の左上から (太陽がそこにある想定)
-		const hemi = new THREE.HemisphereLight(0xffffff, 0xceccd4, 0.62);
-		scene.add(hemi);
-		const key = new THREE.DirectionalLight(0xfff6ea, 2.1); // わずかに暖色の日光
-		key.position.set(-9, 9, -7); // 左 (-x) ・上 (+y) ・手前 (-z=ユーザー側)
-		scene.add(key);
-		const fill = new THREE.DirectionalLight(0xffffff, 0.3); // 右下からの弱い起こし光
-		fill.position.set(7, -2, 6);
-		scene.add(fill);
+		// ── 発光する半透明体 (フレネル) ──
+		// 正面を向く面ほど透け、縁に向かうほど光る。加算合成なので背景の星が透けて見える。
+		// 環境マップもライトも使わない (PMREM 生成を省き、初期表示を軽くする)。
+		const fresnelVert = `
+			varying vec3 vN;
+			varying vec3 vV;
+			void main() {
+				vec4 mv = modelViewMatrix * vec4(position, 1.0);
+				vN = normalize(normalMatrix * normal);
+				vV = normalize(-mv.xyz);
+				gl_Position = projectionMatrix * mv;
+			}`;
+		const fresnelFrag = `
+			uniform vec3 uRim;
+			uniform vec3 uCore;
+			uniform float uGlow;
+			uniform float uAlpha;
+			varying vec3 vN;
+			varying vec3 vV;
+			void main() {
+				float f = 1.0 - abs(dot(normalize(vN), normalize(vV)));
+				float rim = pow(f, 2.4);
+				// 縁は青から白へ抜ける (光の芯は白、にじみが青)
+				vec3 rimCol = mix(uRim, vec3(1.0), rim * 0.45);
+				vec3 col = uCore * (0.5 + 0.5 * (1.0 - f)) + rimCol * rim * 1.2 * uGlow;
+				gl_FragColor = vec4(col * uAlpha, 1.0);
+			}`;
+		const makeFresnel = (side: THREE.Side, alpha: number) =>
+			new THREE.ShaderMaterial({
+				uniforms: {
+					uRim: { value: new THREE.Color(TINT.rim) },
+					uCore: { value: new THREE.Color(TINT.core) },
+					uGlow: { value: GLOW },
+					uAlpha: { value: alpha }
+				},
+				vertexShader: fresnelVert,
+				fragmentShader: fresnelFrag,
+				side,
+				transparent: true,
+				depthWrite: false,
+				blending: THREE.AdditiveBlending
+			});
+		// 稜線 — 加算の細い光。裏側の稜線も透けて見え、「中身のある透明体」に見せる
+		const edgeColor = new THREE.Color(TINT.rim).lerp(new THREE.Color(0xffffff), 0.35);
+		const edgeMat = (opacity: number) =>
+			new THREE.LineBasicMaterial({
+				color: edgeColor,
+				transparent: true,
+				opacity: Math.min(1, opacity * GLOW),
+				depthWrite: false,
+				blending: THREE.AdditiveBlending
+			});
 
-		// ── マテリアル ──
-		const chromeFaint = new THREE.MeshStandardMaterial({
-			color: 0xd9d8de,
-			metalness: 1.0,
-			roughness: 0.22,
-			envMapIntensity: 1.0,
-			transparent: true,
-			opacity: 0.55
-		});
-		// 惑星は色分けしない。形 (プラトン立体) が違いを語る。共通の研磨金属。
-		const solidMat = new THREE.MeshStandardMaterial({
-			color: 0x33333b,
-			metalness: 0.85,
-			roughness: 0.24,
-			envMapIntensity: 1.15,
-			flatShading: true
-		});
+		// 柔らかい光暈 (スプライト)。ポストプロセスのブルームの代わりに 1 枚の放射グラデーション。
+		const glowTex = makeGlowTexture();
+		const makeGlow = (color: number, opacity: number, scale: number) => {
+			const sp = new THREE.Sprite(
+				new THREE.SpriteMaterial({
+					map: glowTex,
+					color,
+					transparent: true,
+					opacity,
+					depthWrite: false,
+					dithering: true, // 大きな光暈の階調段差 (バンディング) を散らす
+					blending: THREE.AdditiveBlending
+				})
+			);
+			sp.scale.setScalar(scale);
+			return sp;
+		};
 
-		// ── 中心: 「!?」ロゴ立方体 ──
+		// ── 星空 ── 近景 / 遠景の 2 層。大半は静止、2 割だけがゆっくり瞬く (opacity のみ)。
+		const starVert = `
+			attribute float aSize;
+			attribute float aPhase;
+			attribute float aTw;
+			attribute vec3 aColor;
+			uniform float uTime;
+			uniform float uPR;
+			varying float vA;
+			varying vec3 vC;
+			void main() {
+				vec4 mv = modelViewMatrix * vec4(position, 1.0);
+				float tw = 1.0 - aTw * (0.5 + 0.5 * sin(uTime * (0.35 + aPhase * 0.25) + aPhase * 6.2831));
+				vA = tw;
+				vC = aColor;
+				gl_PointSize = aSize * uPR;
+				gl_Position = projectionMatrix * mv;
+			}`;
+		const starFrag = `
+			varying float vA;
+			varying vec3 vC;
+			void main() {
+				float d = length(gl_PointCoord - 0.5) * 2.0;
+				float a = smoothstep(1.0, 0.0, d);
+				a *= a;
+				gl_FragColor = vec4(vC, a * vA);
+			}`;
+		const makeStars = (count: number, rMin: number, rMax: number, sizeBase: number) => {
+			const pos = new Float32Array(count * 3);
+			const size = new Float32Array(count);
+			const phase = new Float32Array(count);
+			const tw = new Float32Array(count);
+			const col = new Float32Array(count * 3);
+			const c = new THREE.Color();
+			for (let i = 0; i < count; i++) {
+				// 球殻に一様分布
+				const u = Math.random() * 2 - 1;
+				const th = Math.random() * Math.PI * 2;
+				const rr = rMin + Math.random() * (rMax - rMin);
+				const sq = Math.sqrt(1 - u * u);
+				pos[i * 3] = sq * Math.cos(th) * rr;
+				pos[i * 3 + 1] = u * rr;
+				pos[i * 3 + 2] = sq * Math.sin(th) * rr;
+				// 明るい星はごく一部 (参照のまばらさ)
+				const bright = Math.random() < 0.035;
+				size[i] = bright
+					? sizeBase * (2.2 + Math.random() * 1.2)
+					: sizeBase * (0.8 + Math.random() * 0.9);
+				phase[i] = Math.random();
+				tw[i] = Math.random() < 0.2 ? 0.35 + Math.random() * 0.4 : 0;
+				// 色温度のゆらぎ — 大半は青白、少しだけ暖色
+				const k = Math.random();
+				c.setHex(k < 0.12 ? 0xffe6cc : k < 0.55 ? 0xdfe8ff : 0xf4f6ff);
+				const lum = bright ? 1 : 0.55 + Math.random() * 0.35;
+				col[i * 3] = c.r * lum;
+				col[i * 3 + 1] = c.g * lum;
+				col[i * 3 + 2] = c.b * lum;
+			}
+			const g = new THREE.BufferGeometry();
+			g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+			g.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
+			g.setAttribute('aPhase', new THREE.BufferAttribute(phase, 1));
+			g.setAttribute('aTw', new THREE.BufferAttribute(tw, 1));
+			g.setAttribute('aColor', new THREE.BufferAttribute(col, 3));
+			const m = new THREE.ShaderMaterial({
+				uniforms: { uTime, uPR },
+				vertexShader: starVert,
+				fragmentShader: starFrag,
+				transparent: true,
+				depthWrite: false,
+				blending: THREE.AdditiveBlending
+			});
+			const pts = new THREE.Points(g, m);
+			scene.add(pts);
+			return pts;
+		};
+		const starsFar = makeStars(small ? 700 : 1400, 60, 90, 1.25);
+		const starsNear = makeStars(small ? 140 : 260, 24, 40, 1.6);
+
+		// 中心の奥にごく淡い大気 (星雲ではなく「暗がりの濃淡」程度)
+		const nebula = makeGlow(TINT.halo, 0.12 * GLOW, 26);
+		nebula.position.set(0, -0.6, 4);
+		scene.add(nebula);
+
+		// ── 中心: 「!?」ロゴ立方体 — 発光する半透明の箱。芯に暖色の光を一つ。
+		const CUBE = 1.32;
+		const cube = new THREE.Group();
+		scene.add(cube);
+		const cubeGeo = new RoundedBoxGeometry(CUBE, CUBE, CUBE, 4, 0.07);
+		const cubeBack = new THREE.Mesh(cubeGeo, makeFresnel(THREE.BackSide, 0.35));
+		const cubeFront = new THREE.Mesh(cubeGeo, makeFresnel(THREE.FrontSide, 0.75));
+		cube.add(cubeBack, cubeFront);
+		// ロゴ面: 透明地に光る線。表面だけ (裏返しの「!?」は見せない)
 		const logoTex = makeLogoTexture();
 		logoTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-		const cubeMat = new THREE.MeshPhysicalMaterial({
-			map: logoTex,
-			color: 0xffffff,
-			metalness: 0.0,
-			roughness: 0.26,
-			clearcoat: 1.0,
-			clearcoatRoughness: 0.18,
-			envMapIntensity: 0.9
-		});
-		const CUBE = 1.32;
-		const cube = new THREE.Mesh(new RoundedBoxGeometry(CUBE, CUBE, CUBE, 6, 0.07), cubeMat);
-		scene.add(cube);
-		// 立方体を縁取る細いクロムのフレーム
-		const cubeEdge = new THREE.LineSegments(
-			new THREE.EdgesGeometry(new THREE.BoxGeometry(CUBE, CUBE, CUBE)),
-			new THREE.LineBasicMaterial({ color: 0x9a99a0, transparent: true, opacity: 0.5 })
+		const logoFaces = new THREE.Mesh(
+			new THREE.BoxGeometry(CUBE * 1.002, CUBE * 1.002, CUBE * 1.002),
+			new THREE.MeshBasicMaterial({
+				map: logoTex,
+				color: 0xdfe8fb,
+				transparent: true,
+				opacity: Math.min(1, 0.62 * GLOW),
+				depthWrite: false,
+				blending: THREE.AdditiveBlending
+			})
 		);
-		cube.add(cubeEdge);
+		cube.add(logoFaces);
+		cube.add(
+			new THREE.LineSegments(
+				new THREE.EdgesGeometry(new THREE.BoxGeometry(CUBE, CUBE, CUBE)),
+				edgeMat(0.55)
+			)
+		);
+		const core = makeGlow(WARM, 0.3 * GLOW, 2.1);
+		scene.add(core);
+		const cubeAura = makeGlow(TINT.halo, 0.2 * GLOW, 4.6);
+		scene.add(cubeAura);
 
 		// ── 軌道リング + 惑星 ──
 		// 5 つの惑星 = 5 つのプラトン立体 (完全な正多面体はこの 5 つしか存在しない、という定理が
@@ -134,29 +285,58 @@
 					return new THREE.IcosahedronGeometry(0.32); // 20 面
 			}
 		};
+
+		// 光の線 (軌道・装飾リング)。手前ほど明るく、奥へ行くほど暗がりに沈む (フォグの代わり)。
+		const lineVert = `
+			varying float vDepth;
+			void main() {
+				vec4 mv = modelViewMatrix * vec4(position, 1.0);
+				vDepth = -mv.z;
+				gl_Position = projectionMatrix * mv;
+			}`;
+		const lineFrag = `
+			uniform vec3 uColor;
+			uniform float uAlpha;
+			uniform vec2 uRange;
+			varying float vDepth;
+			void main() {
+				float k = 1.0 - smoothstep(uRange.x, uRange.y, vDepth);
+				gl_FragColor = vec4(uColor * uAlpha * (0.18 + 0.82 * k), 1.0);
+			}`;
+		const makeLineMat = (alpha: number, near: number, far: number) =>
+			new THREE.ShaderMaterial({
+				uniforms: {
+					uColor: { value: new THREE.Color(TINT.rim) },
+					uAlpha: { value: alpha },
+					uRange: { value: new THREE.Vector2(near, far) }
+				},
+				vertexShader: lineVert,
+				fragmentShader: lineFrag,
+				transparent: true,
+				depthWrite: false,
+				blending: THREE.AdditiveBlending
+			});
+		const circle = (radius: number, seg: number) => {
+			const pts: THREE.Vector3[] = [];
+			for (let i = 0; i < seg; i++) {
+				const a = (i / seg) * Math.PI * 2;
+				pts.push(new THREE.Vector3(Math.cos(a) * radius, Math.sin(a) * radius, 0));
+			}
+			return new THREE.BufferGeometry().setFromPoints(pts);
+		};
 		// 全惑星は中心から等距離 — 軌道は一本のリングを共有する。
-		// 透明ガラスのチューブ — 背景を屈折させ、稜線に環境光のハイライトが乗って輪郭がクリアに見える。
-		const orbitMat = new THREE.MeshPhysicalMaterial({
-			color: 0xffffff,
-			metalness: 0,
-			roughness: 0.06,
-			transmission: 1.0, // ガラス (背景を透過・屈折)
-			thickness: 0.5,
-			ior: 1.45,
-			transparent: true,
-			opacity: 1,
-			clearcoat: 1.0,
-			clearcoatRoughness: 0.06,
-			envMapIntensity: 1.6
-		});
-		const orbitRing = new THREE.Mesh(
-			new THREE.TorusGeometry(items[0].r, 0.007, 16, 320),
-			orbitMat
-		);
-		orbitRing.rotation.x = Math.PI / 2;
+		const orbitRing = new THREE.LineLoop(circle(items[0].r, 256), makeLineMat(0.5, 9, 17));
 		scene.add(orbitRing);
 
-		const planetMeshes: THREE.Mesh[] = [];
+		type Planet = {
+			fs: number; // focus の度合い 0..1 (寄り・光の強さを滑らかに遷移)
+			group: THREE.Group;
+			halo: THREE.Sprite;
+			front: THREE.ShaderMaterial;
+			edges: THREE.LineBasicMaterial;
+		};
+		const planets: Planet[] = [];
+		const planetMeshes: THREE.Object3D[] = [];
 		const hitMeshes: THREE.Mesh[] = [];
 		const hitMat = new THREE.MeshBasicMaterial({
 			transparent: true,
@@ -165,53 +345,53 @@
 		});
 		const hitGeo = new THREE.SphereGeometry(0.62, 8, 8);
 		items.forEach((it) => {
-			// 距離に応じて透過させたいので、マテリアルは個別 (透過 ON)
-			const pm = solidMat.clone();
-			pm.transparent = true;
-			const planet = new THREE.Mesh(solidGeo(it.solid), pm);
-			scene.add(planet);
-			planetMeshes.push(planet);
+			const geo = solidGeo(it.solid);
+			const group = new THREE.Group();
+			const front = makeFresnel(THREE.FrontSide, 0.85);
+			group.add(new THREE.Mesh(geo, makeFresnel(THREE.BackSide, 0.4)));
+			group.add(new THREE.Mesh(geo, front));
+			const edges = edgeMat(0.5);
+			group.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), edges));
+			scene.add(group);
+			const halo = makeGlow(TINT.halo, 0.16 * GLOW, 1.7);
+			scene.add(halo);
+			planets.push({ fs: 0, group, halo, front, edges });
+			planetMeshes.push(group);
 			// クリックを取りやすくする不可視の当たり判定 (惑星に追従)
 			const hit = new THREE.Mesh(hitGeo, hitMat);
 			scene.add(hit);
 			hitMeshes.push(hit);
 		});
 
-		// ── 漂う装飾リング — 手前は大きめ (元の構図)。奥に中・小を 1 つずつ足すだけ。
-		const halos: THREE.Mesh[] = [];
+		// ── 漂う装飾リング — 手前は大きめ (元の構図)。奥に中・小を 1 つずつ。光の細線として。
+		const halos: THREE.LineLoop[] = [];
 		const addHalo = (
 			radius: number,
-			tube: number,
 			pos: [number, number, number],
 			rot: [number, number, number],
-			opacity: number,
+			alpha: number,
 			spin: number
 		) => {
-			const hm = chromeFaint.clone();
-			hm.opacity = opacity;
-			const ring = new THREE.Mesh(new THREE.TorusGeometry(radius, tube, 10, 180), hm);
+			const ring = new THREE.LineLoop(circle(radius, 220), makeLineMat(alpha, 8, 34));
 			ring.position.set(pos[0], pos[1], pos[2]);
 			ring.rotation.set(rot[0], rot[1], rot[2]);
 			ring.userData.spin = spin;
 			scene.add(ring);
 			halos.push(ring);
 		};
-		// 手前 (3 つ — これが良かった)
 		for (let i = 0; i < 3; i++) {
 			const a = i * 2.4;
 			const dist = 9 + i * 3;
 			addHalo(
 				5 + i * 2.5,
-				0.02,
 				[Math.cos(a) * dist, (i % 2 ? 1 : -1) * (2.5 + i), Math.sin(a) * dist],
 				[0.6 + i * 0.5, i * 0.7, i * 0.4],
-				0.3,
+				0.22,
 				0.05 * (i % 2 ? 1 : -1)
 			);
 		}
-		// 奥 — 中サイズ / かなり奥 — 小サイズ (霧に沈む)
-		addHalo(3.6, 0.014, [6.5, -2.5, 16], [0.8, 0.6, 0.3], 0.2, -0.06);
-		addHalo(2.0, 0.01, [-5.5, 3.5, 27], [0.5, 1.0, 0.6], 0.15, 0.07);
+		addHalo(3.6, [6.5, -2.5, 16], [0.8, 0.6, 0.3], 0.16, -0.06);
+		addHalo(2.0, [-5.5, 3.5, 27], [0.5, 1.0, 0.6], 0.12, 0.07);
 
 		// ── カメラ基準 ──
 		const CAM_Y = 5.4;
@@ -263,6 +443,7 @@
 		const snap = (i: number) => -Math.PI / 2 - (items[i].phase * Math.PI) / 180;
 		const setFocus = (i: number, announce = true) => {
 			focusIndex = ((i % items.length) + items.length) % items.length;
+			still();
 			if (announce) dispatch('focus', items[focusIndex].id);
 		};
 		const planetAngle = (i: number) => (items[i].phase * Math.PI) / 180 + master;
@@ -280,6 +461,21 @@
 		};
 		resize();
 
+		// ラベルの実寸 (中心から外向きに置くとき、幅の半分だけ余分に離す)。
+		// 毎フレーム測るとレイアウトを強制するので、リサイズ時とフォント読込後にだけ測る。
+		let labelHalf: { w: number; h: number }[] = [];
+		const measureLabels = () => {
+			labelHalf = labelEls.map((el) => ({
+				w: (el?.offsetWidth ?? 0) / 2,
+				h: (el?.offsetHeight ?? 0) / 2
+			}));
+		};
+		measureLabels();
+		document.fonts?.ready.then(() => {
+			measureLabels();
+			still();
+		});
+
 		const projectPx = (v: THREE.Vector3) => {
 			tmp.copy(v).project(camera);
 			return { x: (tmp.x * 0.5 + 0.5) * W, y: (-tmp.y * 0.5 + 0.5) * H, behind: tmp.z > 1 };
@@ -288,20 +484,24 @@
 		const easeInOut = (e: number) => (e < 0.5 ? 4 * e * e * e : 1 - Math.pow(-2 * e + 2, 3) / 2);
 
 		// ── フレーム ──
+		// ease(k): 通常は dt に比例した追従。reduced-motion では途中経過を描かず目標へ即座に揃える。
+		let snapAll = false;
+		const ease = (k: number, dt: number) => (snapAll ? 1 : Math.min(1, dt * k));
 		const frame = (time: number, dt: number) => {
+			uTime.value = time;
 			// master を focus + 入力へ寄せる
 			if (!approach.active) {
 				let t = snap(focusIndex) + mx * 0.3 + dragOffset;
 				t = master + norm(t - master);
 				masterTarget = t;
-				master += (masterTarget - master) * Math.min(1, dt * 6);
+				master += (masterTarget - master) * ease(6, dt);
 			}
 
 			// 軌道面の傾き — 縦長では斜め (襷: 左上→右下) に。目標へ滑らかに寄せる。
 			const aspect = W / Math.max(1, H);
 			const pf = Math.min(1, Math.max(0, (1 - aspect) / 0.42));
 			const tiltTarget = pf * 0.82; // 0 = 横並び(N/E/S/W), ~0.82rad(47°) = 斜めの襷
-			orbitTilt += (tiltTarget - orbitTilt) * Math.min(1, dt * 3.5);
+			orbitTilt += (tiltTarget - orbitTilt) * ease(3.5, dt);
 			const cb = Math.cos(orbitTilt),
 				sb = Math.sin(orbitTilt);
 			qOrbit.setFromAxisAngle(Z_AXIS, orbitTilt).multiply(Q_FLAT);
@@ -317,10 +517,24 @@
 				p.rotation.y += dt * 0.5;
 				p.rotation.x += dt * 0.3;
 				hitMeshes[i].position.copy(p.position);
-				// focus は色でなく、寄り (scale) と照準レティクルで示す
+				// focus は色でなく、寄り (scale) と照準レティクルで示す。光暈も少しだけ強まる。
 				const focused = i === focusIndex;
-				p.scale.setScalar(focused ? 1.4 : 1);
+				const pl = planets[i];
+				pl.fs += ((focused ? 1 : 0) - pl.fs) * ease(5, dt);
+				p.scale.setScalar(1 + 0.4 * pl.fs);
+				// 呼吸 — 周期 7〜9 秒、振幅 ±6%。惑星ごとに位相をずらし、揃って明滅させない。
+				const breath = 1 + 0.06 * Math.sin(time * (0.7 + i * 0.05) + i * 1.3);
+				pl.halo.position.copy(p.position);
+				pl.halo.scale.setScalar((1.7 + 0.9 * pl.fs) * breath);
+				pl.halo.material.opacity = (0.14 + 0.16 * pl.fs) * GLOW;
+				pl.front.uniforms.uGlow.value = GLOW * (1 + 0.35 * pl.fs) * breath;
+				pl.edges.opacity = Math.min(1, (0.42 + 0.3 * pl.fs) * GLOW);
 			}
+
+			// 星空はごくゆっくり回る (遠景の方が遅い = 視差)
+			starsFar.rotation.y = time * 0.0035;
+			starsNear.rotation.y = time * 0.007;
+			core.material.opacity = 0.3 * GLOW * (1 + 0.08 * Math.sin(time * 0.6));
 
 			// 立方体の回転
 			cube.rotation.y = time * 0.18;
@@ -351,7 +565,8 @@
 			camera.lookAt(lookAt);
 
 			const dim = 1 - appE;
-			renderer.toneMappingExposure = 1.08 * (0.4 + 0.6 * dim);
+			// 着陸中は宇宙全体を沈める (canvas の opacity = 合成のみで済む)
+			canvas.style.opacity = String(0.35 + 0.65 * dim);
 
 			const fp = planetMeshes[focusIndex];
 			renderer.render(scene, camera);
@@ -380,25 +595,33 @@
 				tmp2.set(pos.x, pos.y + 0.46 * (focused ? 1.4 : 1), pos.z);
 				const topp = projectPx(tmp2);
 				const rpx = Math.hypot(sp.x - topp.x, sp.y - topp.y);
+				// 距離に応じて文字を縮小 (近い=1.0 / 最遠=約0.66)。focus 惑星は常に最前列で 1.0。
+				const depthT = (labelDist[i] - dMin) / dSpan;
+				const fontScale = (1 - depthT * 0.34).toFixed(3);
 				// 中心 → 惑星の外向き方向へオフセット
 				let dx = sp.x - cubeC.x,
 					dy = sp.y - cubeC.y;
 				const dlen = Math.hypot(dx, dy) || 1;
 				dx /= dlen;
 				dy /= dlen;
-				const off = rpx + 28;
+				// 外向き方向に投影したラベルの半幅 (横向きなら幅、縦向きなら高さが効く)
+				const lh = labelHalf[i];
+				const ext = lh ? Math.abs(dx) * lh.w + Math.abs(dy) * lh.h : 30;
+				const off = rpx + 12 + ext * Number(fontScale);
+
 				// 中央キューブの裏に回り込んでいるか (カメラ→惑星のレイがキューブに遮られる)
 				tmp.subVectors(pos, camera.position);
 				const distToPlanet = tmp.length();
 				tmp.normalize();
 				raycaster.set(camera.position, tmp);
-				const ch = raycaster.intersectObject(cube, false);
+				const ch = raycaster.intersectObject(cubeFront, false);
 				const occluded = ch.length > 0 && ch[0].distance < distToPlanet - 0.2;
 				const lo = approach.active || sp.behind || occluded ? 0 : focused ? 1 : 0.82;
-				// 距離に応じて文字を縮小 (近い=1.0 / 最遠=約0.66)。focus 惑星は常に最前列で 1.0。
-				const depthT = (labelDist[i] - dMin) / dSpan;
-				const fontScale = (1 - depthT * 0.34).toFixed(3);
-				el.style.transform = `translate(-50%,-50%) translate(${sp.x + dx * off}px,${sp.y + dy * off}px) scale(${fontScale})`;
+				// 画面端で切れないよう、ラベルは画面内に収める (立体が見切れていても名前は読める)
+				const fsN = Number(fontScale);
+				const mxL = (lh ? lh.w * fsN : 40) + 10;
+				const lx = Math.min(W - mxL, Math.max(mxL, sp.x + dx * off));
+				el.style.transform = `translate(-50%,-50%) translate(${lx}px,${sp.y + dy * off}px) scale(${fontScale})`;
 				el.style.opacity = String(lo);
 				el.style.pointerEvents = approach.active || occluded ? 'none' : 'auto';
 				el.classList.toggle('is-focused', focused);
@@ -430,9 +653,20 @@
 			if (approach.active) approach.t += dt / 0.85;
 			frame(now / 1000, dt);
 		};
+		// reduced-motion: ループを回さず、状態が変わった時だけ「静止画」を 1 枚描き直す。
+		// (以前は初回 1 枚きりで、縦長の傾き・focus 変更・リサイズが画面に反映されなかった)
+		let stillRaf = 0;
+		const still = () => {
+			if (!prefersReduced || stillRaf) return;
+			stillRaf = requestAnimationFrame(() => {
+				stillRaf = 0;
+				snapAll = true;
+				frame(0, 0);
+			});
+		};
 		if (prefersReduced) {
 			master = snap(0);
-			frame(0, 0);
+			still();
 		} else {
 			raf = requestAnimationFrame(loop);
 		}
@@ -440,8 +674,11 @@
 		// ── 入力 ──
 		const onMove = (e: PointerEvent) => {
 			const r = host.getBoundingClientRect();
-			mx = ((e.clientX - r.left) / r.width) * 2 - 1;
-			my = ((e.clientY - r.top) / r.height) * 2 - 1;
+			// 視差 (カーソル追従) は reduced-motion では使わない
+			if (!prefersReduced) {
+				mx = ((e.clientX - r.left) / r.width) * 2 - 1;
+				my = ((e.clientY - r.top) / r.height) * 2 - 1;
+			}
 			if (dragging) {
 				if (Math.abs(e.clientX - dragStartX) > 6 || Math.abs(e.clientY - dragStartY) > 6)
 					moved = true;
@@ -458,6 +695,7 @@
 				lastDelta = delta;
 				lastMoveT = now;
 				dragOffset = -delta * 2.4;
+				still();
 			}
 		};
 		const onDown = (e: PointerEvent) => {
@@ -507,7 +745,7 @@
 			}
 			// 1 ジェスチャ = 最大 1 惑星 (ホイール/矢印と挙動を統一)。開始時の惑星から ±1 に丸める。
 			const n = items.length;
-			let step = ((best - dragStartFocus) % n + n) % n;
+			let step = (((best - dragStartFocus) % n) + n) % n;
 			if (step > n / 2) step -= n; // 最短の符号付きステップ
 			if (step > 1) step = 1;
 			else if (step < -1) step = -1;
@@ -543,7 +781,11 @@
 		window.addEventListener('pointerup', onUp, { passive: true });
 		host.addEventListener('wheel', onWheel, { passive: false });
 		host.addEventListener('keydown', onKey);
-		const onResize = () => resize();
+		const onResize = () => {
+			resize();
+			measureLabels();
+			still();
+		};
 		window.addEventListener('resize', onResize);
 
 		api = {
@@ -551,6 +793,7 @@
 				approach.active = false;
 				approach.t = 0;
 				if (!prefersReduced && !raf) raf = requestAnimationFrame(loop);
+				still();
 			},
 			focusTo: (id: string) => {
 				const i = items.findIndex((it) => it.id === id);
@@ -568,6 +811,7 @@
 			approach.active = true;
 			approach.t = 0;
 			approach.target.copy(planetMeshes[i].position);
+			still();
 			dispatch('select', items[i].id);
 		};
 		focusBtnHandler = (i: number) => {
@@ -576,6 +820,7 @@
 
 		return () => {
 			cancelAnimationFrame(raf);
+			cancelAnimationFrame(stillRaf);
 			host.removeEventListener('pointermove', onMove);
 			host.removeEventListener('pointerdown', onDown);
 			window.removeEventListener('pointerup', onUp);
@@ -590,20 +835,18 @@
 				else if (mat) mat.dispose();
 			});
 			logoTex.dispose();
-			envRT.texture.dispose();
-			pmrem.dispose();
+			glowTex.dispose();
 			renderer.dispose();
 		};
 	});
 
-	// 「!?」ロゴをキャンバステクスチャに描く (box フレーム + ! + ?)
+	// 「!?」ロゴをキャンバステクスチャに描く (box フレーム + ! + ?)。
+	// 透明地に光る線 — 加算合成で箱の表面に「刻まれた光」として乗る。
 	function makeLogoTexture(): THREE.CanvasTexture {
 		const S = 512;
 		const c = document.createElement('canvas');
 		c.width = c.height = S;
 		const x = c.getContext('2d')!;
-		x.fillStyle = '#f6f5f2';
-		x.fillRect(0, 0, S, S);
 		const BOX = 'm240,240H0V0h240v240Zm-226.46-13.54h212.92V13.54H13.54v212.92Z';
 		const EXCL =
 			'm85.61,92.07l-6.37,54.13h-11.72l-6.53-54.13v-29.43h24.63v29.43Zm-.63,63.42v22.74h-23.45v-22.74h23.45Z';
@@ -613,10 +856,37 @@
 		const scale = (S - margin * 2) / 240;
 		x.translate(margin, margin);
 		x.scale(scale, scale);
-		x.fillStyle = '#231815';
-		x.fill(new Path2D(BOX), 'evenodd');
-		x.fill(new Path2D(EXCL));
-		x.fill(new Path2D(QUES));
+		const draw = () => {
+			x.fill(new Path2D(BOX), 'evenodd');
+			x.fill(new Path2D(EXCL));
+			x.fill(new Path2D(QUES));
+		};
+		// 1 回目: にじみ (光暈)、2 回目: 芯の線
+		x.fillStyle = 'rgba(255,255,255,0.55)';
+		x.shadowColor = 'rgba(170,200,255,0.9)';
+		x.shadowBlur = 18;
+		draw();
+		x.shadowBlur = 0;
+		x.fillStyle = '#ffffff';
+		draw();
+		const tex = new THREE.CanvasTexture(c);
+		tex.colorSpace = THREE.SRGBColorSpace;
+		return tex;
+	}
+
+	// 放射グラデーション 1 枚 — 光暈スプライト共通 (白。色はマテリアル側で乗せる)
+	function makeGlowTexture(): THREE.CanvasTexture {
+		const S = 256;
+		const c = document.createElement('canvas');
+		c.width = c.height = S;
+		const x = c.getContext('2d')!;
+		const g = x.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+		g.addColorStop(0, 'rgba(255,255,255,1)');
+		g.addColorStop(0.18, 'rgba(255,255,255,0.55)');
+		g.addColorStop(0.45, 'rgba(255,255,255,0.14)');
+		g.addColorStop(1, 'rgba(255,255,255,0)');
+		x.fillStyle = g;
+		x.fillRect(0, 0, S, S);
 		const tex = new THREE.CanvasTexture(c);
 		tex.colorSpace = THREE.SRGBColorSpace;
 		return tex;
@@ -652,8 +922,10 @@
 			on:focus={() => focusBtnHandler(i)}
 			aria-label={`${it.label} へ`}
 		>
-			<span class="font-techno block text-[8px] tracking-[0.34em]">{it.en}</span>
-			<span class="font-techno block text-[13px] md:text-[14px] tracking-[0.16em] mt-1"
+			<span class="label-en font-techno block text-[7px] md:text-[8px] tracking-[0.42em]"
+				>{it.en}</span
+			>
+			<span class="label-ja font-mincho block text-[13px] md:text-[15px] tracking-[0.22em] mt-1.5"
 				>{it.label}</span
 			>
 		</button>
@@ -661,23 +933,24 @@
 </div>
 
 <style>
-	/* 浮遊文字は全部同じ濃い色。白い縁取りで、暗い立体の上でも読める。 */
+	/* 浮遊文字 — 和文は明朝の細字、欧文は小さく字間を開けた青灰。
+	   縁取りはやめ、夜の色の柔らかい影で光る立体の上でも読めるようにする。 */
 	.planet-label {
-		color: #14131a;
-		--o: #f5f4f7;
+		color: #e9edf7;
 		text-shadow:
-			-1px -1px 0 var(--o),
-			1px -1px 0 var(--o),
-			-1px 1px 0 var(--o),
-			1px 1px 0 var(--o),
-			0 -1.4px 0 var(--o),
-			0 1.4px 0 var(--o),
-			-1.4px 0 0 var(--o),
-			1.4px 0 0 var(--o),
-			0 0 7px rgba(245, 244, 247, 0.95);
-	}
-	.planet-label {
+			0 0 2px rgba(4, 6, 14, 0.9),
+			0 0 14px rgba(4, 6, 14, 0.85);
 		transition: opacity 0.25s ease;
+	}
+	.planet-label .label-en {
+		color: rgba(170, 192, 240, 0.72);
+	}
+	.planet-label .label-ja {
+		font-weight: 300;
+	}
+	.planet-label:global(.is-focused) .label-ja {
+		font-weight: 400;
+		color: #ffffff;
 	}
 	.planet-label:focus-visible {
 		outline: 1px solid rgba(255, 38, 48, 0.6);

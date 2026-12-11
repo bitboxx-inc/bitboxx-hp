@@ -350,7 +350,7 @@
 		<div
 			class="orrery-stage fixed inset-0 z-0"
 			class:dimmed={view}
-			style="background:radial-gradient(120% 95% at 50% 40%, #f6f5f8 0%, #e9e8ed 52%, #d6d5dc 100%)"
+			style="background:radial-gradient(90% 70% at 50% 46%, #0b1124 0%, #070a15 48%, #04050a 100%)"
 		>
 			<Orrery bind:this={orrery} items={planets} on:select={onSelect} />
 
@@ -358,7 +358,7 @@
 			<div class="pointer-events-none absolute inset-0 z-20">
 				<!-- 左上: bitboxx ロゴ -->
 				<div class="absolute left-5 md:left-9 top-5 md:top-8">
-					<img src="{base}/black.svg" alt="bitboxx" class="h-5 md:h-6 w-auto opacity-[0.45]" />
+					<img src="{base}/black.svg" alt="bitboxx" class="h-5 md:h-6 w-auto invert opacity-[0.62]" />
 				</div>
 
 				<!-- ロゴ直下: お知らせ「交信ビーコン」— 最新1件を静かに表示。押すと NEWS ウィンドウが開く。
@@ -689,7 +689,7 @@
 									type="submit"
 									disabled={isDisabled(pr, yourname, email, text)}
 									class={`self-start inline-flex items-center gap-3 px-7 py-3.5 rounded-full transition-colors duration-300
-                    ${isDisabled(pr, yourname, email, text) ? 'bg-ink/5 text-ink/35 cursor-not-allowed' : 'bg-ink text-cream-50 hover:bg-sakura'}`}
+                    ${isDisabled(pr, yourname, email, text) ? 'bg-ink/5 text-ink/35 cursor-not-allowed' : 'bg-ink text-paper hover:bg-sakura hover:text-white'}`}
 								>
 									<span class="font-mincho text-sm">送信する</span>
 									<svg
@@ -812,7 +812,7 @@
 		font-family: 'Michroma', 'Space Grotesk', sans-serif;
 		font-size: 10px;
 		letter-spacing: 0.34em;
-		color: rgba(17, 16, 20, 0.6);
+		color: rgb(var(--ink-rgb) / 0.6);
 	}
 	.sec-label::before {
 		content: '';
@@ -833,19 +833,19 @@
 		width: 26px;
 		height: 1px;
 		margin-bottom: 0.5rem;
-		background: linear-gradient(90deg, rgba(17, 16, 20, 0.35), rgba(17, 16, 20, 0));
+		background: linear-gradient(90deg, rgb(var(--ink-rgb) / 0.35), rgb(var(--ink-rgb) / 0));
 	}
 	.beacon-meta {
 		display: flex;
 		align-items: center;
 		font-size: 7px;
 		letter-spacing: 0.28em;
-		color: rgba(17, 16, 20, 0.55);
+		color: rgb(var(--ink-rgb) / 0.55);
 		line-height: 1;
 	}
 	.beacon-sep {
 		margin: 0 0.5em;
-		color: rgba(17, 16, 20, 0.3);
+		color: rgb(var(--ink-rgb) / 0.3);
 	}
 	/* 「新着あり」の合図。赤は焦点レティクル同様ごく控えめに、点のみ。 */
 	.beacon-dot {
@@ -863,7 +863,7 @@
 		max-width: 100%;
 		font-size: 11px;
 		line-height: 1.5;
-		color: rgba(17, 16, 20, 0.72);
+		color: rgb(var(--ink-rgb) / 0.72);
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -904,7 +904,7 @@
 		font-size: 9px;
 		letter-spacing: 0.2em;
 		line-height: 1;
-		color: rgba(17, 16, 20, 0.5);
+		color: rgb(var(--ink-rgb) / 0.5);
 		padding-left: 0.55rem;
 		border-left: 2px solid rgba(255, 38, 48, 0.55);
 	}
@@ -920,45 +920,47 @@
 		text-decoration: underline;
 	}
 
-	/* 背面 — 宇宙はうっすら透ける */
+	/* 背面 — 宇宙はうっすら透ける (夜の色で沈める) */
 	.tech-backdrop {
 		position: fixed;
 		inset: 0;
 		z-index: 20;
 		width: 100%;
 		height: 100%;
-		background: rgba(228, 227, 233, 0.4);
-		backdrop-filter: blur(4px) saturate(1.2);
-		-webkit-backdrop-filter: blur(4px) saturate(1.2);
+		background: rgba(3, 4, 10, 0.45);
+		backdrop-filter: blur(4px);
+		-webkit-backdrop-filter: blur(4px);
 		cursor: pointer;
 	}
 
-	/* モーダル背景 — 暗幕をやめ、薄いフロストの幕。背景の宇宙がうっすら透ける */
+	/* モーダル背景 — 夜の薄幕 */
 	.glass-scrim {
-		background: rgba(228, 227, 233, 0.22);
-		backdrop-filter: blur(12px) saturate(1.3);
-		-webkit-backdrop-filter: blur(12px) saturate(1.3);
+		background: rgba(3, 4, 10, 0.5);
+		backdrop-filter: blur(10px);
+		-webkit-backdrop-filter: blur(10px);
 	}
-	/* iOS「クリア」相当のリキッドグラス — 乳白を抑え、背景の色と形が透けるティント */
+	/* 夜のウィンドウ — 乳白のガラスではなく、煙った黒曜石。
+	   上辺にだけ星明かりの細いハイライトを置き、ぼかしは控えめ。 */
 	.glass-card {
 		background:
-			linear-gradient(
-				180deg,
-				rgba(255, 255, 255, 0.26),
-				rgba(255, 255, 255, 0.05) 22%,
-				rgba(255, 255, 255, 0) 56%
-			),
-			linear-gradient(125deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0) 40%),
-			rgba(247, 246, 251, 0.1);
-		backdrop-filter: blur(24px) saturate(1.7) brightness(1.05);
-		-webkit-backdrop-filter: blur(24px) saturate(1.7) brightness(1.05);
-		border: 1px solid rgba(255, 255, 255, 0.7);
+			radial-gradient(120% 60% at 15% 0%, rgba(120, 150, 230, 0.08), rgba(120, 150, 230, 0) 60%),
+			linear-gradient(180deg, rgba(16, 20, 38, 0.92), rgba(8, 10, 20, 0.94));
+		backdrop-filter: blur(16px) saturate(1.15);
+		-webkit-backdrop-filter: blur(16px) saturate(1.15);
+		border: 1px solid rgba(160, 185, 240, 0.14);
 		box-shadow:
-			0 56px 150px -45px rgba(17, 16, 20, 0.5),
-			0 0 0 1px rgba(255, 255, 255, 0.1),
-			inset 0 1.5px 0 rgba(255, 255, 255, 0.95),
-			inset 0 -1px 0 rgba(255, 255, 255, 0.24),
-			inset 0 0 64px rgba(255, 255, 255, 0.1);
+			0 50px 140px -40px rgba(0, 0, 0, 0.85),
+			inset 0 1px 0 rgba(200, 215, 255, 0.14);
+	}
+	/* 規約本文 (共通コンポーネント) は明るい地向けのグレー指定 — 夜の窓の中だけ読み替える */
+	.glass-card :global(.text-gray-700) {
+		color: rgb(var(--ink-rgb) / 0.72);
+	}
+	.glass-card :global(.text-gray-800) {
+		color: rgb(var(--ink-rgb) / 0.92);
+	}
+	.glass-card :global(.border-b) {
+		border-color: rgb(var(--ink-rgb) / 0.12);
 	}
 
 	/* ── アプリモード: 選んだ節を「テックなデジタルウィンドウ」として中央に開く ── */
@@ -978,25 +980,17 @@
 		overflow-y: auto;
 		overflow-x: hidden;
 		padding: 0 1.4rem 3rem;
-		/* iOS「クリア」相当 — 乳白を抑え、背景の色と形が透けるティント。軽めのフロスト。 */
+		/* 夜のウィンドウ — 煙った黒曜石。宇宙は奥でかすかに透ける程度。
+		   上辺にだけ星明かりの細いハイライト。ぼかしは控えめ (読みやすさ優先)。 */
 		background:
-			linear-gradient(
-				180deg,
-				rgba(255, 255, 255, 0.26),
-				rgba(255, 255, 255, 0.05) 22%,
-				rgba(255, 255, 255, 0) 56%
-			),
-			linear-gradient(125deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0) 40%),
-			rgba(247, 246, 251, 0.08);
-		backdrop-filter: blur(24px) saturate(1.7) brightness(1.05);
-		-webkit-backdrop-filter: blur(24px) saturate(1.7) brightness(1.05);
-		border: 1px solid rgba(255, 255, 255, 0.7);
+			radial-gradient(120% 50% at 12% 0%, rgba(120, 150, 230, 0.09), rgba(120, 150, 230, 0) 60%),
+			linear-gradient(180deg, rgba(14, 18, 34, 0.86), rgba(7, 9, 18, 0.9));
+		backdrop-filter: blur(16px) saturate(1.15);
+		-webkit-backdrop-filter: blur(16px) saturate(1.15);
+		border: 1px solid rgba(160, 185, 240, 0.14);
 		box-shadow:
-			0 56px 150px -45px rgba(17, 16, 20, 0.5),
-			0 0 0 1px rgba(255, 255, 255, 0.1),
-			inset 0 1.5px 0 rgba(255, 255, 255, 0.95),
-			inset 0 -1px 0 rgba(255, 255, 255, 0.24),
-			inset 0 0 64px rgba(255, 255, 255, 0.1);
+			0 50px 140px -40px rgba(0, 0, 0, 0.85),
+			inset 0 1px 0 rgba(200, 215, 255, 0.14);
 		pointer-events: auto;
 		transform-origin: center;
 		animation: swish-open 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
@@ -1031,11 +1025,10 @@
 		justify-content: space-between;
 		padding: 0.95rem 1.4rem;
 		margin: 0 -1.4rem 2.4rem;
-		background: rgba(243, 242, 247, 0.2);
-		backdrop-filter: blur(22px) saturate(1.7) brightness(1.04);
-		-webkit-backdrop-filter: blur(22px) saturate(1.7) brightness(1.04);
-		border-bottom: 1px solid rgba(255, 255, 255, 0.5);
-		box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.8);
+		background: rgba(12, 15, 29, 0.72);
+		backdrop-filter: blur(14px);
+		-webkit-backdrop-filter: blur(14px);
+		border-bottom: 1px solid rgba(160, 185, 240, 0.12);
 	}
 	@media (min-width: 768px) {
 		.panel-head {
@@ -1047,7 +1040,7 @@
 		font-family: 'Michroma', 'Space Grotesk', 'Noto Sans JP', sans-serif;
 		font-size: 10px;
 		letter-spacing: 0.2em;
-		color: rgba(17, 16, 20, 0.72);
+		color: rgb(var(--ink-rgb) / 0.72);
 		transition: color 0.2s ease;
 	}
 	.back-btn:hover {
@@ -1060,11 +1053,11 @@
 		font-family: 'Michroma', 'Space Grotesk', sans-serif;
 		font-size: 10px;
 		letter-spacing: 0.34em;
-		color: rgba(17, 16, 20, 0.45);
+		color: rgb(var(--ink-rgb) / 0.45);
 	}
 	.panel-en::before {
 		content: '◢';
-		color: rgba(17, 16, 20, 0.35);
+		color: rgb(var(--ink-rgb) / 0.35);
 		font-size: 8px;
 	}
 
@@ -1074,8 +1067,8 @@
 			opacity 0.45s ease;
 	}
 	.orrery-stage.dimmed {
-		filter: blur(5px) saturate(0.9);
-		opacity: 0.28;
+		filter: blur(5px);
+		opacity: 0.5;
 		pointer-events: none;
 	}
 
@@ -1085,7 +1078,7 @@
 		inset: 0;
 		z-index: 1500;
 		pointer-events: none;
-		background: radial-gradient(120% 95% at 50% 40%, #f6f5f8 0%, #e9e8ed 52%, #d6d5dc 100%);
+		background: radial-gradient(90% 70% at 50% 46%, #0b1124 0%, #070a15 48%, #04050a 100%);
 		/* JS 無効時のフォールバック: しばらく覆ってから自動でフェードし文書を見せる */
 		animation: intro-fade 1.6s ease forwards;
 	}

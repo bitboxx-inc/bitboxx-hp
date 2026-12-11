@@ -32,7 +32,9 @@
 </svelte:head>
 
 <div
-	class="relative min-h-screen bg-cream-50 text-ink font-sans flex flex-col overflow-x-clip"
+	class="relative min-h-screen text-ink font-sans flex flex-col overflow-x-clip"
+	class:bg-cream-50={!isHome}
+	class:theme-night={isHome}
 	class:app-cursor={isHome}
 >
 	<!-- カスタムカーソルは宇宙 (ホーム) のみ。規約等の資料はネイティブカーソルで素直に。 -->

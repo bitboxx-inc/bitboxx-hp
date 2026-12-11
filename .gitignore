@@ -15,3 +15,6 @@ AILIKE.md
 /playwright-report
 /screenshots-orrery
 /screenshots-hero
+
+# BH01 などの作業物: メモとスクリプトは残し、撮影画像はローカルのみ
+/.work/*/shots

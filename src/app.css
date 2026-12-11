@@ -8,6 +8,23 @@
 		--cream-soft: #f6f6f4;
 		--ink: #111014;
 		--sakura: #ff2630;
+		--ink-rgb: 17 16 20;
+		--paper-rgb: 255 255 255;
+	}
+
+	/* ── 夜 (ホーム = 宇宙) ──
+	   文字色は ink 変数を明色に反転するだけで、各要素のクラスは触らない。
+	   背景は青みのある黒 (純黒ではない)。 */
+	.theme-night {
+		--ink-rgb: 233 237 247;
+		--paper-rgb: 7 9 17;
+		--night: #05070d;
+		background: var(--night);
+		color-scheme: dark;
+	}
+	html:has(.theme-night),
+	html:has(.theme-night) body {
+		background: #05070d;
 	}
 
 	html {
@@ -33,8 +50,8 @@
 	}
 
 	::selection {
-		background: var(--ink);
-		color: var(--cream);
+		background: rgb(var(--ink-rgb));
+		color: rgb(var(--paper-rgb));
 	}
 }
 
