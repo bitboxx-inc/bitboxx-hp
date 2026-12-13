@@ -28,14 +28,12 @@
 	};
 	const nodes = orreryData.nodes as OrreryNode[];
 
-	// ノード → 惑星。全て中心から等距離 (r 共通)、位相は等間隔。
-	const planets: OrreryItem[] = nodes.map((n, i) => ({
+	// ノード → 惑星。軌道 (楕円・周期) は並び順に src/lib/orrery/kepler.ts の ORBITS が決める。
+	const planets: OrreryItem[] = nodes.map((n) => ({
 		id: n.id,
 		label: n.label,
 		en: n.en,
-		solid: n.solid,
-		r: 3.9,
-		phase: (i * 360) / nodes.length
+		solid: n.solid
 	}));
 	type ViewId = string;
 
@@ -347,14 +345,13 @@
 
 	<!-- ── 宇宙 (オアリー) — ハイドレーション後のみ ── -->
 	{#if mounted}
-		<div
-			class="orrery-stage fixed inset-0 z-0"
-			class:dimmed={view}
-			style="background:#ffffff"
-		>
-			<Orrery bind:this={orrery} items={planets} on:select={onSelect} />
+		<div class="orrery-stage fixed inset-0 z-0" class:dimmed={view} style="background:#ffffff">
+			<Orrery bind:this={orrery} items={planets} paused={!!view} on:select={onSelect} />
 			<!-- 四隅だけ柔らかい面 (#F6F6F4) に寄せる。中央の白を広く残し、立体の白い面と地を分ける -->
-			<div class="stage-vignette pointer-events-none absolute inset-0 z-[5]" aria-hidden="true"></div>
+			<div
+				class="stage-vignette pointer-events-none absolute inset-0 z-[5]"
+				aria-hidden="true"
+			></div>
 
 			<!-- HUD — 必要最低限。意味ある数値 (創業からの経過日数) はここに一度だけ。 -->
 			<div class="pointer-events-none absolute inset-0 z-20">
@@ -583,8 +580,9 @@
 						{#each newsIndex as n (n.slug)}
 							<li class="grid md:grid-cols-12 gap-2 md:gap-10 py-8 md:py-10 border-t border-ink/15">
 								<div class="md:col-span-3 flex items-center gap-3 md:pt-1">
-									<time class="font-mono text-[12px] tracking-[0.12em] text-ink/55" datetime={n.date}
-										>{n.date}</time
+									<time
+										class="font-mono text-[12px] tracking-[0.12em] text-ink/55"
+										datetime={n.date}>{n.date}</time
 									>
 									{#if n.category}<span class="news-cat">{n.category}</span>{/if}
 								</div>
@@ -767,7 +765,10 @@
 				aria-labelledby="privacy-modal-title"
 			>
 				<div class="flex justify-between items-center mb-4 pb-4 border-b border-ink/10">
-					<h2 id="privacy-modal-title" class="font-display italic text-xl md:text-2xl tracking-hyper">
+					<h2
+						id="privacy-modal-title"
+						class="font-display italic text-xl md:text-2xl tracking-hyper"
+					>
 						プライバシーポリシー
 					</h2>
 					<button
