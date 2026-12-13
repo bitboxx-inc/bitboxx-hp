@@ -1,0 +1,50 @@
+material   optical-glass: no maps  [KHR_materials_transmission, KHR_materials_volume]
+material   optical-glass: no maps  [KHR_materials_transmission, KHR_materials_volume]
+material   optical-glass: no maps  [KHR_materials_transmission, KHR_materials_volume]
+material   optical-glass: no maps  [KHR_materials_transmission, KHR_materials_volume]
+material   optical-glass: no maps  [KHR_materials_transmission, KHR_materials_volume]
+WARN       material 'ink-anodized-metal': no base color map
+WARN       material 'ink-anodized-metal': no roughness map; roughness is a constant 0.32 and will look too uniform
+WARN       material 'ink-anodized-metal': no normal map
+WARN       material 'optical-glass': no base color map
+WARN       material 'optical-glass': no roughness map; roughness is a constant 0.04 and will look too uniform
+WARN       material 'optical-glass': no normal map
+WARN       material 'optical-glass': no base color map
+WARN       material 'optical-glass': no roughness map; roughness is a constant 0.04 and will look too uniform
+WARN       material 'optical-glass': no normal map
+WARN       material 'optical-glass': no base color map
+WARN       material 'optical-glass': no roughness map; roughness is a constant 0.04 and will look too uniform
+WARN       material 'optical-glass': no normal map
+WARN       material 'optical-glass': no base color map
+WARN       material 'optical-glass': no roughness map; roughness is a constant 0.04 and will look too uniform
+WARN       material 'optical-glass': no normal map
+WARN       material 'optical-glass': no base color map
+WARN       material 'optical-glass': no roughness map; roughness is a constant 0.04 and will look too uniform
+WARN       material 'optical-glass': no normal map
+
+0 errors, 18 warnings
+material   optical-glass: no maps  [KHR_materials_transmission, KHR_materials_volume]
+material   optical-glass: no maps  [KHR_materials_transmission, KHR_materials_volume]
+material   optical-glass: no maps  [KHR_materials_transmission, KHR_materials_volume]
+material   optical-glass: no maps  [KHR_materials_transmission, KHR_materials_volume]
+material   optical-glass: no maps  [KHR_materials_transmission, KHR_materials_volume]
+WARN       material 'ink-anodized-metal': no base color map
+WARN       material 'ink-anodized-metal': no roughness map; roughness is a constant 0.32 and will look too uniform
+WARN       material 'ink-anodized-metal': no normal map
+WARN       material 'optical-glass': no base color map
+WARN       material 'optical-glass': no roughness map; roughness is a constant 0.04 and will look too uniform
+WARN       material 'optical-glass': no normal map
+WARN       material 'optical-glass': no base color map
+WARN       material 'optical-glass': no roughness map; roughness is a constant 0.04 and will look too uniform
+WARN       material 'optical-glass': no normal map
+WARN       material 'optical-glass': no base color map
+WARN       material 'optical-glass': no roughness map; roughness is a constant 0.04 and will look too uniform
+WARN       material 'optical-glass': no normal map
+WARN       material 'optical-glass': no base color map
+WARN       material 'optical-glass': no roughness map; roughness is a constant 0.04 and will look too uniform
+WARN       material 'optical-glass': no normal map
+WARN       material 'optical-glass': no base color map
+WARN       material 'optical-glass': no roughness map; roughness is a constant 0.04 and will look too uniform
+WARN       material 'optical-glass': no normal map
+
+0 errors, 18 warnings

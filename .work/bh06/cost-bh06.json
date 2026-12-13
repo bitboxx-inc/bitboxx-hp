@@ -1,0 +1,80 @@
+{
+ "label": "bh06",
+ "rows": [
+  {
+   "name": "desktop-high",
+   "tier": "high",
+   "loadMs": 286,
+   "modelMs": 457,
+   "initialKB": 1433.4,
+   "totalKB": 1587.7,
+   "glbKB": 130.2,
+   "byTypeKB": {
+    "other": 175,
+    "js": 217.1,
+    "css": 7.7,
+    "font": 1057.7,
+    "glb": 130.2
+   },
+   "frameMed": 2.9,
+   "frameP95": 4.7,
+   "fpsUncapped": 345,
+   "glitchFrames": 2525,
+   "glitchMed": 3.1,
+   "glitchP95": 5,
+   "drawCalls": 37,
+   "triangles": 23386,
+   "framesWhileOffscreen": 0
+  },
+  {
+   "name": "desktop-low",
+   "tier": "low",
+   "loadMs": 324,
+   "modelMs": 388,
+   "initialKB": 1425.1,
+   "totalKB": 1566.9,
+   "glbKB": 109.4,
+   "byTypeKB": {
+    "other": 175,
+    "js": 217.1,
+    "css": 7.7,
+    "font": 1057.7,
+    "glb": 109.4
+   },
+   "frameMed": 0.3,
+   "frameP95": 3.2,
+   "fpsUncapped": 3333,
+   "glitchFrames": 3965,
+   "glitchMed": 0.4,
+   "glitchP95": 3.2,
+   "drawCalls": 31,
+   "triangles": 11734,
+   "framesWhileOffscreen": 0
+  },
+  {
+   "name": "mobile-auto",
+   "tier": "low",
+   "loadMs": 249,
+   "modelMs": 315,
+   "initialKB": 1442.8,
+   "totalKB": 1566.9,
+   "glbKB": 109.4,
+   "byTypeKB": {
+    "other": 175,
+    "js": 217.1,
+    "css": 7.7,
+    "font": 1057.7,
+    "glb": 109.4
+   },
+   "frameMed": 0.7,
+   "frameP95": 3.2,
+   "fpsUncapped": 1429,
+   "glitchFrames": 4749,
+   "glitchMed": 1.6,
+   "glitchP95": 3.1,
+   "drawCalls": 31,
+   "triangles": 11734,
+   "framesWhileOffscreen": 0
+  }
+ ]
+}

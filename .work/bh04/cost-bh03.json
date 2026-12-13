@@ -1,0 +1,59 @@
+{
+ "label": "bh03",
+ "rows": [
+  {
+   "name": "desktop-high",
+   "loadMs": 296,
+   "modelMs": null,
+   "initialKB": 1401.9,
+   "totalKB": 1405.1,
+   "glbKB": 0,
+   "byTypeKB": {
+    "other": 175,
+    "js": 171.8,
+    "css": 7.1,
+    "font": 1051.2
+   },
+   "frameMed": 1.6,
+   "frameP95": 3.1,
+   "fpsUncapped": 625,
+   "framesWhileOffscreen": 0
+  },
+  {
+   "name": "desktop-low",
+   "loadMs": 238,
+   "modelMs": null,
+   "initialKB": 1371.8,
+   "totalKB": 1405.1,
+   "glbKB": 0,
+   "byTypeKB": {
+    "other": 175,
+    "js": 171.8,
+    "css": 7.1,
+    "font": 1051.2
+   },
+   "frameMed": 1.8,
+   "frameP95": 3.2,
+   "fpsUncapped": 556,
+   "framesWhileOffscreen": 0
+  },
+  {
+   "name": "mobile-auto",
+   "loadMs": 225,
+   "modelMs": null,
+   "initialKB": 1372.7,
+   "totalKB": 1405.1,
+   "glbKB": 0,
+   "byTypeKB": {
+    "other": 175,
+    "js": 171.8,
+    "css": 7.1,
+    "font": 1051.2
+   },
+   "frameMed": 1.2,
+   "frameP95": 3.2,
+   "fpsUncapped": 833,
+   "framesWhileOffscreen": 0
+  }
+ ]
+}

@@ -4,13 +4,12 @@ export default {
 	theme: {
 		extend: {
 			colors: {
+				// ブランドカラー (docs/brand-colors.md)。地は白、柔らかい面は #F6F6F4。
 				cream: {
 					50: '#FFFFFF',
-					100: '#F6F6F4',
-					200: '#ECEBE7',
-					300: '#D9D8D2'
+					100: '#F6F6F4'
 				},
-				// ink は CSS 変数経由 — ホーム (夜の宇宙) では明色に反転する (app.css の .theme-night)。
+				// 主はインク。透明度付きで使うので CSS 変数 (RGB) 経由。
 				ink: {
 					DEFAULT: 'rgb(var(--ink-rgb) / <alpha-value>)',
 					700: '#2A272F',
@@ -18,10 +17,10 @@ export default {
 				},
 				// ink の上に乗る面の色 (塗りボタンの文字など)。ink と対で反転する。
 				paper: 'rgb(var(--paper-rgb) / <alpha-value>)',
-				// アクセントは #FF2630 のみ (FF + 26 + 30 — 役員誕生日由来)。差し替え不可。
+				// 差し色は sakura #FF2630 のみ (FF + 26 + 30 — 役員誕生日由来)。差し替え不可。
+				// 面を塗らない。リンクのホバー・強調・立体の発光・見出しの一点にだけ使う。
 				sakura: {
-					DEFAULT: '#FF2630',
-					soft: '#FF6B72'
+					DEFAULT: '#FF2630'
 				}
 			},
 			fontFamily: {
