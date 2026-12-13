@@ -18,8 +18,8 @@
 	 * ラベルが実 DOM ボタンになりクリック / Enter で「着陸」= カメラがその惑星へ寄り、
 	 * 'select' を上位へ送る。
 	 *
-	 * 表現 (BH01): 暗い星空に、縁が発光する半透明の立体。ライト・環境マップは使わず、
-	 * フレネルのシェーダ + 加算合成の稜線 + 光暈スプライトで「光そのもの」として描く。
+	 * 表現 (BH03): 白の地に、インクの稜線と半透明の白い面の立体。縁の発光は sakura で
+	 * 焦点の惑星と中心の芯だけに出す。ライト・環境マップは使わず、シェーダで面の明暗を付ける。
 	 */
 	import { createEventDispatcher, onMount } from 'svelte';
 	import * as THREE from 'three';
@@ -50,24 +50,22 @@
 	onMount(() => {
 		const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-		// ── 表現の調整値 (BH01: 「3D Story」系の暗い星空 + 発光する半透明の立体) ──
+		// ── 表現の調整値 (BH03: 白の地 + インクの輪郭 + sakura の発光) ──
+		// ブランドカラー (docs/brand-colors.md): 地 #FFFFFF / 柔らかい面 #F6F6F4 /
+		// インク #111014 / 差し色 sakura #FF2630 のみ。ここ以外の色は使わない。
 		// 比較撮影用に window.__orreryTune で上書きできる (本番では未定義 → 既定値)。
-		const TINTS: Record<string, { rim: number; core: number; halo: number }> = {
-			steel: { rim: 0xa4bdf0, core: 0x0e1530, halo: 0x5a76bd }, // 既定: 灰みの青。夜気に近い
-			deep: { rim: 0x6f95f5, core: 0x0c1844, halo: 0x3557c4 }, // 濃い群青
-			ice: { rim: 0xd2e0f7, core: 0x141a28, halo: 0x8796b8 } // ほぼ白の淡青
-		};
-		const tune = ((window as unknown as { __orreryTune?: { glow?: number; tint?: string } })
-			.__orreryTune ?? {}) as { glow?: number; tint?: string };
-		const GLOW = Math.max(0.2, Math.min(2, tune.glow ?? 1));
-		const TINT = TINTS[tune.tint ?? 'steel'] ?? TINTS.steel;
-		const WARM = 0xffd8b4; // 中心の芯だけ暖色 (参照の「花芯」の温度)。赤 #FF2630 とは別系統。
+		const tune = ((window as unknown as { __orreryTune?: { glow?: number; face?: number } })
+			.__orreryTune ?? {}) as { glow?: number; face?: number };
+		const GLOW = Math.max(0, Math.min(2, tune.glow ?? 1)); // sakura の発光の強さ
+		const FACE = Math.max(0.1, Math.min(1, tune.face ?? 0.62)); // 白い面の不透明度
+		const WHITE = 0xffffff;
+		const INK = 0x111014;
+		const SAKURA = 0xff2630;
 
-		// ── レンダラ ──
-		// 不透明キャンバス — 背景の夜もここで塗る。透過キャンバスに加算合成すると α が 1 に
-		// 振り切れて下地の CSS グラデーションを黒く抜いてしまうため (合成も 1 枚で済み軽い)。
+		// ── レンダラ ── 白い地を canvas 自身が塗る (不透明)。トーンマッピングはかけない
+		// (ブランドの色をそのまま出すため。色の空間の変換だけは各シェーダで行う)。
 		const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
-		renderer.setClearColor(0x04050a, 1);
+		renderer.setClearColor(WHITE, 1);
 		renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 		renderer.outputColorSpace = THREE.SRGBColorSpace;
 
@@ -75,64 +73,66 @@
 		const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 200);
 		const small = Math.min(window.innerWidth, window.innerHeight) < 720;
 
-		// 共有 uniform — 時間 (瞬き・呼吸) と画素密度
 		const uTime = { value: 0 };
 		const uPR = { value: renderer.getPixelRatio() };
 
-		// ── 発光する半透明体 (フレネル) ──
-		// 正面を向く面ほど透け、縁に向かうほど光る。加算合成なので背景の星が透けて見える。
-		// 環境マップもライトも使わない (PMREM 生成を省き、初期表示を軽くする)。
-		const fresnelVert = `
+		// ── 立体の面 ── 半透明の白。主光 (ユーザー側の左上) に向く面ほど白く、背く面ほど
+		// ごく薄い灰に沈めて、輪郭だけに頼らず立体として読ませる。
+		// 面は塗り分けない。sakura の発光は面ではなく、輪郭の背後のにじみ (光暈) で出す。
+		const solidVert = `
 			varying vec3 vN;
 			varying vec3 vV;
+			varying vec3 vWN;
 			void main() {
 				vec4 mv = modelViewMatrix * vec4(position, 1.0);
 				vN = normalize(normalMatrix * normal);
+				vWN = normalize(mat3(modelMatrix) * normal);
 				vV = normalize(-mv.xyz);
 				gl_Position = projectionMatrix * mv;
 			}`;
-		const fresnelFrag = `
-			uniform vec3 uRim;
-			uniform vec3 uCore;
-			uniform float uGlow;
+		const solidFrag = `
+			uniform vec3 uFace;
+			uniform vec3 uInk;
+			uniform float uShade;
 			uniform float uAlpha;
+			uniform vec3 uLight;
 			varying vec3 vN;
 			varying vec3 vV;
+			varying vec3 vWN;
 			void main() {
 				float f = 1.0 - abs(dot(normalize(vN), normalize(vV)));
-				float rim = pow(f, 2.4);
-				// 縁は青から白へ抜ける (光の芯は白、にじみが青)
-				vec3 rimCol = mix(uRim, vec3(1.0), rim * 0.45);
-				vec3 col = uCore * (0.5 + 0.5 * (1.0 - f)) + rimCol * rim * 1.2 * uGlow;
-				gl_FragColor = vec4(col * uAlpha, 1.0);
+				float lit = 0.5 + 0.5 * dot(normalize(vWN), uLight);
+				// 色は白とインクの間だけで作る (ブランドの 2 色の外に出ない)
+				vec3 col = mix(uFace, uInk, (1.0 - smoothstep(0.0, 1.0, lit)) * uShade);
+				gl_FragColor = vec4(col, uAlpha * (0.8 + 0.2 * f));
+				#include <colorspace_fragment>
 			}`;
-		const makeFresnel = (side: THREE.Side, alpha: number) =>
+		const LIGHT_DIR = new THREE.Vector3(-0.55, 0.65, -0.52).normalize();
+		const makeSolid = (side: THREE.Side, alpha: number, shade: number) =>
 			new THREE.ShaderMaterial({
 				uniforms: {
-					uRim: { value: new THREE.Color(TINT.rim) },
-					uCore: { value: new THREE.Color(TINT.core) },
-					uGlow: { value: GLOW },
-					uAlpha: { value: alpha }
+					uFace: { value: new THREE.Color(WHITE) },
+					uInk: { value: new THREE.Color(INK) },
+					uShade: { value: shade }, // 背く面をインクへ寄せる割合
+					uAlpha: { value: alpha },
+					uLight: { value: LIGHT_DIR }
 				},
-				vertexShader: fresnelVert,
-				fragmentShader: fresnelFrag,
+				vertexShader: solidVert,
+				fragmentShader: solidFrag,
 				side,
 				transparent: true,
-				depthWrite: false,
-				blending: THREE.AdditiveBlending
+				depthWrite: false
 			});
-		// 稜線 — 加算の細い光。裏側の稜線も透けて見え、「中身のある透明体」に見せる
-		const edgeColor = new THREE.Color(TINT.rim).lerp(new THREE.Color(0xffffff), 0.35);
+		// 稜線 — インクの細い線。裏側の稜線も薄く透けて、半透明の立体として読める
 		const edgeMat = (opacity: number) =>
 			new THREE.LineBasicMaterial({
-				color: edgeColor,
+				color: INK,
 				transparent: true,
-				opacity: Math.min(1, opacity * GLOW),
-				depthWrite: false,
-				blending: THREE.AdditiveBlending
+				opacity,
+				depthWrite: false
 			});
 
-		// 柔らかい光暈 (スプライト)。ポストプロセスのブルームの代わりに 1 枚の放射グラデーション。
+		// 柔らかい光暈 (スプライト) — sakura の発光専用。白の地では「にじむ赤」として効く。
 		const glowTex = makeGlowTexture();
 		const makeGlow = (color: number, opacity: number, scale: number) => {
 			const sp = new THREE.Sprite(
@@ -142,50 +142,46 @@
 					transparent: true,
 					opacity,
 					depthWrite: false,
-					dithering: true, // 大きな光暈の階調段差 (バンディング) を散らす
-					blending: THREE.AdditiveBlending
+					dithering: true
 				})
 			);
 			sp.scale.setScalar(scale);
 			return sp;
 		};
 
-		// ── 星空 ── 近景 / 遠景の 2 層。大半は静止、2 割だけがゆっくり瞬く (opacity のみ)。
+		// ── 星図 ── 白い紙に刷った星図の点。インクの微細な点が 2 層、ごくゆっくり回る。
+		// 大半は静止、2 割だけ濃淡がゆっくり揺れる (opacity のみ)。
 		const starVert = `
 			attribute float aSize;
 			attribute float aPhase;
 			attribute float aTw;
-			attribute vec3 aColor;
+			attribute float aInk;
 			uniform float uTime;
 			uniform float uPR;
 			varying float vA;
-			varying vec3 vC;
 			void main() {
 				vec4 mv = modelViewMatrix * vec4(position, 1.0);
 				float tw = 1.0 - aTw * (0.5 + 0.5 * sin(uTime * (0.35 + aPhase * 0.25) + aPhase * 6.2831));
-				vA = tw;
-				vC = aColor;
+				vA = aInk * tw;
 				gl_PointSize = aSize * uPR;
 				gl_Position = projectionMatrix * mv;
 			}`;
 		const starFrag = `
+			uniform vec3 uInk;
 			varying float vA;
-			varying vec3 vC;
 			void main() {
 				float d = length(gl_PointCoord - 0.5) * 2.0;
-				float a = smoothstep(1.0, 0.0, d);
-				a *= a;
-				gl_FragColor = vec4(vC, a * vA);
+				float a = smoothstep(1.0, 0.55, d);
+				gl_FragColor = vec4(uInk, a * vA);
+				#include <colorspace_fragment>
 			}`;
 		const makeStars = (count: number, rMin: number, rMax: number, sizeBase: number) => {
 			const pos = new Float32Array(count * 3);
 			const size = new Float32Array(count);
 			const phase = new Float32Array(count);
 			const tw = new Float32Array(count);
-			const col = new Float32Array(count * 3);
-			const c = new THREE.Color();
+			const ink = new Float32Array(count);
 			for (let i = 0; i < count; i++) {
-				// 球殻に一様分布
 				const u = Math.random() * 2 - 1;
 				const th = Math.random() * Math.PI * 2;
 				const rr = rMin + Math.random() * (rMax - rMin);
@@ -193,80 +189,65 @@
 				pos[i * 3] = sq * Math.cos(th) * rr;
 				pos[i * 3 + 1] = u * rr;
 				pos[i * 3 + 2] = sq * Math.sin(th) * rr;
-				// 明るい星はごく一部 (参照のまばらさ)
 				const bright = Math.random() < 0.035;
 				size[i] = bright
-					? sizeBase * (2.2 + Math.random() * 1.2)
-					: sizeBase * (0.8 + Math.random() * 0.9);
+					? sizeBase * (2 + Math.random() * 0.8)
+					: sizeBase * (0.8 + Math.random() * 0.7);
 				phase[i] = Math.random();
 				tw[i] = Math.random() < 0.2 ? 0.35 + Math.random() * 0.4 : 0;
-				// 色温度のゆらぎ — 大半は青白、少しだけ暖色
-				const k = Math.random();
-				c.setHex(k < 0.12 ? 0xffe6cc : k < 0.55 ? 0xdfe8ff : 0xf4f6ff);
-				const lum = bright ? 1 : 0.55 + Math.random() * 0.35;
-				col[i * 3] = c.r * lum;
-				col[i * 3 + 1] = c.g * lum;
-				col[i * 3 + 2] = c.b * lum;
+				ink[i] = bright ? 0.55 : 0.14 + Math.random() * 0.22; // 紙の上なので薄く
 			}
 			const g = new THREE.BufferGeometry();
 			g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
 			g.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
 			g.setAttribute('aPhase', new THREE.BufferAttribute(phase, 1));
 			g.setAttribute('aTw', new THREE.BufferAttribute(tw, 1));
-			g.setAttribute('aColor', new THREE.BufferAttribute(col, 3));
+			g.setAttribute('aInk', new THREE.BufferAttribute(ink, 1));
 			const m = new THREE.ShaderMaterial({
-				uniforms: { uTime, uPR },
+				uniforms: { uTime, uPR, uInk: { value: new THREE.Color(INK) } },
 				vertexShader: starVert,
 				fragmentShader: starFrag,
 				transparent: true,
-				depthWrite: false,
-				blending: THREE.AdditiveBlending
+				depthWrite: false
 			});
 			const pts = new THREE.Points(g, m);
 			scene.add(pts);
 			return pts;
 		};
-		const starsFar = makeStars(small ? 700 : 1400, 60, 90, 1.25);
-		const starsNear = makeStars(small ? 140 : 260, 24, 40, 1.6);
+		const starsFar = makeStars(small ? 380 : 760, 60, 90, 1.2);
+		const starsNear = makeStars(small ? 90 : 160, 24, 40, 1.5);
 
-		// 中心の奥にごく淡い大気 (星雲ではなく「暗がりの濃淡」程度)
-		const nebula = makeGlow(TINT.halo, 0.12 * GLOW, 26);
-		nebula.position.set(0, -0.6, 4);
-		scene.add(nebula);
-
-		// ── 中心: 「!?」ロゴ立方体 — 発光する半透明の箱。芯に暖色の光を一つ。
+		// ── 中心: 「!?」ロゴ立方体 — 半透明の白い箱にインクのロゴ。芯にだけ sakura の光を一つ。
 		const CUBE = 1.32;
 		const cube = new THREE.Group();
 		scene.add(cube);
 		const cubeGeo = new RoundedBoxGeometry(CUBE, CUBE, CUBE, 4, 0.07);
-		const cubeBack = new THREE.Mesh(cubeGeo, makeFresnel(THREE.BackSide, 0.35));
-		const cubeFront = new THREE.Mesh(cubeGeo, makeFresnel(THREE.FrontSide, 0.75));
+		const cubeBack = new THREE.Mesh(cubeGeo, makeSolid(THREE.BackSide, 0.35, 0.1));
+		const cubeFrontMat = makeSolid(THREE.FrontSide, FACE, 0.16);
+		const cubeFront = new THREE.Mesh(cubeGeo, cubeFrontMat);
 		cube.add(cubeBack, cubeFront);
-		// ロゴ面: 透明地に光る線。表面だけ (裏返しの「!?」は見せない)
+		// 芯の sakura は箱の内側 (面より先に描く = 白い面越しに透けて見える)
+		const core = makeGlow(SAKURA, 0.26 * GLOW, 1.5);
+		core.renderOrder = -1;
+		scene.add(core);
+		// ロゴ面: 透明地にインクの線。表面だけ (裏返しの「!?」は見せない)
 		const logoTex = makeLogoTexture();
 		logoTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
 		const logoFaces = new THREE.Mesh(
 			new THREE.BoxGeometry(CUBE * 1.002, CUBE * 1.002, CUBE * 1.002),
 			new THREE.MeshBasicMaterial({
 				map: logoTex,
-				color: 0xdfe8fb,
 				transparent: true,
-				opacity: Math.min(1, 0.62 * GLOW),
-				depthWrite: false,
-				blending: THREE.AdditiveBlending
+				depthWrite: false
 			})
 		);
 		cube.add(logoFaces);
 		cube.add(
 			new THREE.LineSegments(
 				new THREE.EdgesGeometry(new THREE.BoxGeometry(CUBE, CUBE, CUBE)),
-				edgeMat(0.55)
+				edgeMat(0.35)
 			)
 		);
-		const core = makeGlow(WARM, 0.3 * GLOW, 2.1);
-		scene.add(core);
-		const cubeAura = makeGlow(TINT.halo, 0.2 * GLOW, 4.6);
-		scene.add(cubeAura);
 
 		// ── 軌道リング + 惑星 ──
 		// 5 つの惑星 = 5 つのプラトン立体 (完全な正多面体はこの 5 つしか存在しない、という定理が
@@ -286,7 +267,7 @@
 			}
 		};
 
-		// 光の線 (軌道・装飾リング)。手前ほど明るく、奥へ行くほど暗がりに沈む (フォグの代わり)。
+		// インクの線 (軌道・装飾リング)。手前ほど濃く、奥へ行くほど紙に溶ける (フォグの代わり)。
 		const lineVert = `
 			varying float vDepth;
 			void main() {
@@ -301,20 +282,20 @@
 			varying float vDepth;
 			void main() {
 				float k = 1.0 - smoothstep(uRange.x, uRange.y, vDepth);
-				gl_FragColor = vec4(uColor * uAlpha * (0.18 + 0.82 * k), 1.0);
+				gl_FragColor = vec4(uColor, uAlpha * (0.2 + 0.8 * k));
+				#include <colorspace_fragment>
 			}`;
 		const makeLineMat = (alpha: number, near: number, far: number) =>
 			new THREE.ShaderMaterial({
 				uniforms: {
-					uColor: { value: new THREE.Color(TINT.rim) },
+					uColor: { value: new THREE.Color(INK) },
 					uAlpha: { value: alpha },
 					uRange: { value: new THREE.Vector2(near, far) }
 				},
 				vertexShader: lineVert,
 				fragmentShader: lineFrag,
 				transparent: true,
-				depthWrite: false,
-				blending: THREE.AdditiveBlending
+				depthWrite: false
 			});
 		const circle = (radius: number, seg: number) => {
 			const pts: THREE.Vector3[] = [];
@@ -325,14 +306,13 @@
 			return new THREE.BufferGeometry().setFromPoints(pts);
 		};
 		// 全惑星は中心から等距離 — 軌道は一本のリングを共有する。
-		const orbitRing = new THREE.LineLoop(circle(items[0].r, 256), makeLineMat(0.5, 9, 17));
+		const orbitRing = new THREE.LineLoop(circle(items[0].r, 256), makeLineMat(0.32, 9, 17));
 		scene.add(orbitRing);
 
 		type Planet = {
-			fs: number; // focus の度合い 0..1 (寄り・光の強さを滑らかに遷移)
+			fs: number; // focus の度合い 0..1 (寄り・発光を滑らかに遷移)
 			group: THREE.Group;
 			halo: THREE.Sprite;
-			front: THREE.ShaderMaterial;
 			edges: THREE.LineBasicMaterial;
 		};
 		const planets: Planet[] = [];
@@ -347,23 +327,24 @@
 		items.forEach((it) => {
 			const geo = solidGeo(it.solid);
 			const group = new THREE.Group();
-			const front = makeFresnel(THREE.FrontSide, 0.85);
-			group.add(new THREE.Mesh(geo, makeFresnel(THREE.BackSide, 0.4)));
+			const front = makeSolid(THREE.FrontSide, FACE, 0.16);
+			group.add(new THREE.Mesh(geo, makeSolid(THREE.BackSide, 0.3, 0.1)));
 			group.add(new THREE.Mesh(geo, front));
-			const edges = edgeMat(0.5);
+			const edges = edgeMat(0.7);
 			group.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), edges));
 			scene.add(group);
-			const halo = makeGlow(TINT.halo, 0.16 * GLOW, 1.7);
+			// sakura の光暈は焦点の惑星だけに灯る (既定は 0)。立体の背後に描く。
+			const halo = makeGlow(SAKURA, 0, 1.7);
+			halo.renderOrder = -1;
 			scene.add(halo);
-			planets.push({ fs: 0, group, halo, front, edges });
+			planets.push({ fs: 0, group, halo, edges });
 			planetMeshes.push(group);
-			// クリックを取りやすくする不可視の当たり判定 (惑星に追従)
 			const hit = new THREE.Mesh(hitGeo, hitMat);
 			scene.add(hit);
 			hitMeshes.push(hit);
 		});
 
-		// ── 漂う装飾リング — 手前は大きめ (元の構図)。奥に中・小を 1 つずつ。光の細線として。
+		// ── 漂う装飾リング — 手前は大きめ (元の構図)。奥に中・小を 1 つずつ。インクの細線として。
 		const halos: THREE.LineLoop[] = [];
 		const addHalo = (
 			radius: number,
@@ -386,12 +367,12 @@
 				5 + i * 2.5,
 				[Math.cos(a) * dist, (i % 2 ? 1 : -1) * (2.5 + i), Math.sin(a) * dist],
 				[0.6 + i * 0.5, i * 0.7, i * 0.4],
-				0.22,
+				0.14,
 				0.05 * (i % 2 ? 1 : -1)
 			);
 		}
-		addHalo(3.6, [6.5, -2.5, 16], [0.8, 0.6, 0.3], 0.16, -0.06);
-		addHalo(2.0, [-5.5, 3.5, 27], [0.5, 1.0, 0.6], 0.12, 0.07);
+		addHalo(3.6, [6.5, -2.5, 16], [0.8, 0.6, 0.3], 0.1, -0.06);
+		addHalo(2.0, [-5.5, 3.5, 27], [0.5, 1.0, 0.6], 0.08, 0.07);
 
 		// ── カメラ基準 ──
 		const CAM_Y = 5.4;
@@ -525,16 +506,16 @@
 				// 呼吸 — 周期 7〜9 秒、振幅 ±6%。惑星ごとに位相をずらし、揃って明滅させない。
 				const breath = 1 + 0.06 * Math.sin(time * (0.7 + i * 0.05) + i * 1.3);
 				pl.halo.position.copy(p.position);
-				pl.halo.scale.setScalar((1.7 + 0.9 * pl.fs) * breath);
-				pl.halo.material.opacity = (0.14 + 0.16 * pl.fs) * GLOW;
-				pl.front.uniforms.uGlow.value = GLOW * (1 + 0.35 * pl.fs) * breath;
-				pl.edges.opacity = Math.min(1, (0.42 + 0.3 * pl.fs) * GLOW);
+				pl.halo.scale.setScalar((0.9 + 0.55 * pl.fs) * breath);
+				// sakura は焦点の惑星だけ: 輪郭の背後に締まったにじみ (面は塗らない)
+				pl.halo.material.opacity = 0.42 * pl.fs * GLOW * breath;
+				pl.edges.opacity = 0.62 + 0.3 * pl.fs;
 			}
 
 			// 星空はごくゆっくり回る (遠景の方が遅い = 視差)
 			starsFar.rotation.y = time * 0.0035;
 			starsNear.rotation.y = time * 0.007;
-			core.material.opacity = 0.3 * GLOW * (1 + 0.08 * Math.sin(time * 0.6));
+			core.material.opacity = 0.26 * GLOW * (1 + 0.08 * Math.sin(time * 0.6));
 
 			// 立方体の回転
 			cube.rotation.y = time * 0.18;
@@ -566,7 +547,7 @@
 
 			const dim = 1 - appE;
 			// 着陸中は宇宙全体を沈める (canvas の opacity = 合成のみで済む)
-			canvas.style.opacity = String(0.35 + 0.65 * dim);
+			canvas.style.opacity = String(0.45 + 0.55 * dim);
 
 			const fp = planetMeshes[focusIndex];
 			renderer.render(scene, camera);
@@ -841,7 +822,7 @@
 	});
 
 	// 「!?」ロゴをキャンバステクスチャに描く (box フレーム + ! + ?)。
-	// 透明地に光る線 — 加算合成で箱の表面に「刻まれた光」として乗る。
+	// 透明地にインクの線 — 半透明の白い箱の表面に刷られた印として乗る。
 	function makeLogoTexture(): THREE.CanvasTexture {
 		const S = 512;
 		const c = document.createElement('canvas');
@@ -861,13 +842,8 @@
 			x.fill(new Path2D(EXCL));
 			x.fill(new Path2D(QUES));
 		};
-		// 1 回目: にじみ (光暈)、2 回目: 芯の線
-		x.fillStyle = 'rgba(255,255,255,0.55)';
-		x.shadowColor = 'rgba(170,200,255,0.9)';
-		x.shadowBlur = 18;
-		draw();
-		x.shadowBlur = 0;
-		x.fillStyle = '#ffffff';
+		// インク 1 色。にじみは付けない (白の地では輪郭の鋭さが品になる)
+		x.fillStyle = '#111014';
 		draw();
 		const tex = new THREE.CanvasTexture(c);
 		tex.colorSpace = THREE.SRGBColorSpace;
@@ -933,24 +909,23 @@
 </div>
 
 <style>
-	/* 浮遊文字 — 和文は明朝の細字、欧文は小さく字間を開けた青灰。
-	   縁取りはやめ、夜の色の柔らかい影で光る立体の上でも読めるようにする。 */
+	/* 浮遊文字 — 和文は明朝の細字 (BH01 で確定)、欧文は小さく字間を開けたインクの薄色。
+	   白の地の上でも立体の線と重なることがあるので、白の柔らかい影で浮かせる。 */
 	.planet-label {
-		color: #e9edf7;
+		color: #111014;
 		text-shadow:
-			0 0 2px rgba(4, 6, 14, 0.9),
-			0 0 14px rgba(4, 6, 14, 0.85);
+			0 0 2px rgba(255, 255, 255, 0.95),
+			0 0 10px rgba(255, 255, 255, 0.9);
 		transition: opacity 0.25s ease;
 	}
 	.planet-label .label-en {
-		color: rgba(170, 192, 240, 0.72);
+		color: rgba(17, 16, 20, 0.58);
 	}
 	.planet-label .label-ja {
 		font-weight: 300;
 	}
 	.planet-label:global(.is-focused) .label-ja {
 		font-weight: 400;
-		color: #ffffff;
 	}
 	.planet-label:focus-visible {
 		outline: 1px solid rgba(255, 38, 48, 0.6);

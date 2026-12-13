@@ -350,15 +350,17 @@
 		<div
 			class="orrery-stage fixed inset-0 z-0"
 			class:dimmed={view}
-			style="background:radial-gradient(90% 70% at 50% 46%, #0b1124 0%, #070a15 48%, #04050a 100%)"
+			style="background:#ffffff"
 		>
 			<Orrery bind:this={orrery} items={planets} on:select={onSelect} />
+			<!-- 四隅だけ柔らかい面 (#F6F6F4) に寄せる。中央の白を広く残し、立体の白い面と地を分ける -->
+			<div class="stage-vignette pointer-events-none absolute inset-0 z-[5]" aria-hidden="true"></div>
 
 			<!-- HUD — 必要最低限。意味ある数値 (創業からの経過日数) はここに一度だけ。 -->
 			<div class="pointer-events-none absolute inset-0 z-20">
 				<!-- 左上: bitboxx ロゴ -->
 				<div class="absolute left-5 md:left-9 top-5 md:top-8">
-					<img src="{base}/black.svg" alt="bitboxx" class="h-5 md:h-6 w-auto invert opacity-[0.62]" />
+					<img src="{base}/black.svg" alt="bitboxx" class="h-5 md:h-6 w-auto opacity-[0.78]" />
 				</div>
 
 				<!-- ロゴ直下: お知らせ「交信ビーコン」— 最新1件を静かに表示。押すと NEWS ウィンドウが開く。
@@ -920,37 +922,26 @@
 		text-decoration: underline;
 	}
 
-	/* 背面 — 宇宙はうっすら透ける (夜の色で沈める) */
+	/* 背面 — 白の幕。宇宙はうっすら残る */
 	.tech-backdrop {
 		position: fixed;
 		inset: 0;
 		z-index: 20;
 		width: 100%;
 		height: 100%;
-		background: rgba(3, 4, 10, 0.45);
-		backdrop-filter: blur(4px);
-		-webkit-backdrop-filter: blur(4px);
+		background: rgba(255, 255, 255, 0.55);
 		cursor: pointer;
 	}
 
-	/* モーダル背景 — 夜の薄幕 */
+	/* モーダル背景 — 白の幕 (ぼかしは使わない) */
 	.glass-scrim {
-		background: rgba(3, 4, 10, 0.5);
-		backdrop-filter: blur(10px);
-		-webkit-backdrop-filter: blur(10px);
+		background: rgba(255, 255, 255, 0.72);
 	}
-	/* 夜のウィンドウ — 乳白のガラスではなく、煙った黒曜石。
-	   上辺にだけ星明かりの細いハイライトを置き、ぼかしは控えめ。 */
+	/* ウィンドウ — 白い紙。ガラス質 (ぼかしの重ね) はやめ、細いインクの罫と影だけで浮かせる */
 	.glass-card {
-		background:
-			radial-gradient(120% 60% at 15% 0%, rgba(120, 150, 230, 0.08), rgba(120, 150, 230, 0) 60%),
-			linear-gradient(180deg, rgba(16, 20, 38, 0.92), rgba(8, 10, 20, 0.94));
-		backdrop-filter: blur(16px) saturate(1.15);
-		-webkit-backdrop-filter: blur(16px) saturate(1.15);
-		border: 1px solid rgba(160, 185, 240, 0.14);
-		box-shadow:
-			0 50px 140px -40px rgba(0, 0, 0, 0.85),
-			inset 0 1px 0 rgba(200, 215, 255, 0.14);
+		background: #ffffff;
+		border: 1px solid rgb(var(--ink-rgb) / 0.1);
+		box-shadow: 0 40px 100px -50px rgb(var(--ink-rgb) / 0.35);
 	}
 	/* 規約本文 (共通コンポーネント) は明るい地向けのグレー指定 — 夜の窓の中だけ読み替える */
 	.glass-card :global(.text-gray-700) {
@@ -980,17 +971,10 @@
 		overflow-y: auto;
 		overflow-x: hidden;
 		padding: 0 1.4rem 3rem;
-		/* 夜のウィンドウ — 煙った黒曜石。宇宙は奥でかすかに透ける程度。
-		   上辺にだけ星明かりの細いハイライト。ぼかしは控えめ (読みやすさ優先)。 */
-		background:
-			radial-gradient(120% 50% at 12% 0%, rgba(120, 150, 230, 0.09), rgba(120, 150, 230, 0) 60%),
-			linear-gradient(180deg, rgba(14, 18, 34, 0.86), rgba(7, 9, 18, 0.9));
-		backdrop-filter: blur(16px) saturate(1.15);
-		-webkit-backdrop-filter: blur(16px) saturate(1.15);
-		border: 1px solid rgba(160, 185, 240, 0.14);
-		box-shadow:
-			0 50px 140px -40px rgba(0, 0, 0, 0.85),
-			inset 0 1px 0 rgba(200, 215, 255, 0.14);
+		/* 白い紙のウィンドウ。宇宙は背後の白い幕越しに残る。ぼかしは使わない */
+		background: #ffffff;
+		border: 1px solid rgb(var(--ink-rgb) / 0.1);
+		box-shadow: 0 40px 100px -50px rgb(var(--ink-rgb) / 0.35);
 		pointer-events: auto;
 		transform-origin: center;
 		animation: swish-open 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
@@ -1025,10 +1009,8 @@
 		justify-content: space-between;
 		padding: 0.95rem 1.4rem;
 		margin: 0 -1.4rem 2.4rem;
-		background: rgba(12, 15, 29, 0.72);
-		backdrop-filter: blur(14px);
-		-webkit-backdrop-filter: blur(14px);
-		border-bottom: 1px solid rgba(160, 185, 240, 0.12);
+		background: #ffffff;
+		border-bottom: 1px solid rgb(var(--ink-rgb) / 0.08);
 	}
 	@media (min-width: 768px) {
 		.panel-head {
@@ -1061,14 +1043,21 @@
 		font-size: 8px;
 	}
 
+	.stage-vignette {
+		background: radial-gradient(
+			120% 90% at 50% 45%,
+			rgba(246, 246, 244, 0) 55%,
+			rgba(246, 246, 244, 0.9) 100%
+		);
+	}
 	.orrery-stage {
 		transition:
 			filter 0.45s ease,
 			opacity 0.45s ease;
 	}
 	.orrery-stage.dimmed {
-		filter: blur(5px);
-		opacity: 0.5;
+		filter: blur(4px);
+		opacity: 0.45;
 		pointer-events: none;
 	}
 
@@ -1078,7 +1067,7 @@
 		inset: 0;
 		z-index: 1500;
 		pointer-events: none;
-		background: radial-gradient(90% 70% at 50% 46%, #0b1124 0%, #070a15 48%, #04050a 100%);
+		background: #ffffff;
 		/* JS 無効時のフォールバック: しばらく覆ってから自動でフェードし文書を見せる */
 		animation: intro-fade 1.6s ease forwards;
 	}
