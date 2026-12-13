@@ -1,0 +1,45 @@
+{
+ "label": "bh08",
+ "rows": [
+  {
+   "name": "desktop",
+   "phase": "open",
+   "n": 1340,
+   "med": 2.2,
+   "p95": 4.3,
+   "max": 128.6,
+   "over33": 5,
+   "over50": 5
+  },
+  {
+   "name": "desktop",
+   "phase": "close",
+   "n": 1530,
+   "med": 0.4,
+   "p95": 6.4,
+   "max": 153,
+   "over33": 4,
+   "over50": 3
+  },
+  {
+   "name": "mobile",
+   "phase": "open",
+   "n": 2413,
+   "med": 0.2,
+   "p95": 3.1,
+   "max": 23.5,
+   "over33": 0,
+   "over50": 0
+  },
+  {
+   "name": "mobile",
+   "phase": "close",
+   "n": 2674,
+   "med": 0.3,
+   "p95": 3.3,
+   "max": 99.4,
+   "over33": 4,
+   "over50": 2
+  }
+ ]
+}

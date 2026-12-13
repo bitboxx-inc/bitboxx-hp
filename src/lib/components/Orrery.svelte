@@ -5,6 +5,14 @@
 		en: string; // 欧文ラベル
 		solid: string; // プラトン立体: tetra | octa | hexa | dodeca | icosa
 	};
+	/** 立体の欧文名 (図面の表題欄・読み出しで共用) */
+	export const SOLID_NAME: Record<string, string> = {
+		tetra: 'TETRAHEDRON',
+		octa: 'OCTAHEDRON',
+		hexa: 'HEXAHEDRON',
+		dodeca: 'DODECAHEDRON',
+		icosa: 'ICOSAHEDRON'
+	};
 </script>
 
 <script lang="ts">
@@ -107,19 +115,22 @@
 	let cam = { az: '', el: '', f: '', d: '', t: '' };
 	let loaded = false;
 
-	const SOLID_NAME: Record<string, string> = {
-		tetra: 'TETRAHEDRON',
-		octa: 'OCTAHEDRON',
-		hexa: 'HEXAHEDRON',
-		dodeca: 'DODECAHEDRON',
-		icosa: 'ICOSAHEDRON'
-	};
-
-	let api: { leave: () => void; focusTo: (id: string) => void; setPaused: (p: boolean) => void } = {
+	type Reticle = { x: number; y: number; r: number };
+	let api: {
+		leave: () => void;
+		focusTo: (id: string) => void;
+		setPaused: (p: boolean) => void;
+		reticle: () => Reticle | null;
+	} = {
 		leave: () => {},
 		focusTo: () => {},
-		setPaused: () => {}
+		setPaused: () => {},
+		reticle: () => null
 	};
+	/** 焦点のレティクルの位置と半径 (CSS px)。詳細の窓はここから広がる */
+	export function reticle() {
+		return api.reticle();
+	}
 	export function leave() {
 		api.leave();
 	}
@@ -475,7 +486,10 @@
 			dragStartFocus = 0;
 		let wheelAcc = 0;
 		let wheelLock = 0;
-		const approach = { active: false, t: 0 };
+		// 着陸の寄り。dir = 1 で寄る (0.85 秒)、−1 で戻る (0.6 秒)。戻りきったら active = false
+		const approach = { active: false, t: 0, dir: 1 };
+		let lastReticle: Reticle | null = null;
+		let lastProj: { x: number; y: number; rpx: number }[] = [];
 
 		const raycaster = new THREE.Raycaster();
 		const ndc = new THREE.Vector2();
@@ -668,7 +682,7 @@
 				if (!pl.done && ready && pl.delta < FRONT.snap) {
 					pl.done = true;
 					pl.glitchT = prefersReduced ? -1 : 0;
-				} else if (pl.done && pl.delta > FRONT.release) {
+				} else if (pl.done && pl.delta > FRONT.release && !(approach.active && i === focusIndex)) {
 					pl.done = false;
 				}
 				if (pl.glitchT >= 0) {
@@ -815,8 +829,10 @@
 				};
 			});
 			const fpPx = proj[focusIndex];
+			lastProj = proj;
 			const reticleR = Math.max(20, fpPx.rpx * 0.95 + 8);
-			const showUi = !approach.active;
+			// 図面の UI は寄りの間は隠す。戻りの終わり際 (t < 0.25) から戻す
+			const showUi = !approach.active || (approach.dir < 0 && approach.t < 0.25);
 			// 立体そのもの・立方体・レティクルはラベルで覆わない
 			const disks: Box[] = proj.map((p) => ({
 				x0: p.x - p.rpx * 0.8,
@@ -938,6 +954,7 @@
 				else {
 					const rad = reticleR;
 					reticleEl.style.opacity = '1';
+					lastReticle = { x: fpPx.x, y: fpPx.y, r: rad };
 					reticleEl.style.transform = `translate(-50%,-50%) translate(${fpPx.x.toFixed(1)}px,${fpPx.y.toFixed(1)}px)`;
 					reticleEl.style.setProperty('--r', `${rad.toFixed(1)}px`);
 				}
@@ -1092,12 +1109,23 @@
 		let onScreen = true;
 		let isPaused = false;
 		const shouldRun = () =>
-			!prefersReduced && visible && onScreen && !(isPaused && !(approach.active && approach.t < 1));
+			!prefersReduced &&
+			visible &&
+			onScreen &&
+			!(isPaused && !(approach.active && (approach.t < 1 || approach.dir < 0)));
 		const loop = (now: number) => {
 			raf = 0;
 			const dt = Math.min(0.05, (now - last) / 1000) * (tune.timeScale ?? 1);
 			last = now;
-			if (approach.active && approach.t < 1) approach.t = Math.min(1, approach.t + dt / 0.85);
+			if (approach.active && approach.dir > 0 && approach.t < 1)
+				approach.t = Math.min(1, approach.t + dt / 0.85);
+			else if (approach.active && approach.dir < 0) {
+				approach.t = Math.max(0, approach.t - dt / 0.6);
+				if (approach.t === 0) {
+					approach.active = false;
+					approach.dir = 1;
+				}
+			}
 			frame(now / 1000, dt);
 			if (shouldRun()) raf = requestAnimationFrame(loop);
 		};
@@ -1234,11 +1262,17 @@
 
 		api = {
 			leave: () => {
-				approach.active = false;
-				approach.t = 0;
+				// 寄りから滑らかに戻る (跳ばない)。reduced motion は即座に
+				if (approach.active && !prefersReduced && approach.t > 0) approach.dir = -1;
+				else {
+					approach.active = false;
+					approach.t = 0;
+					approach.dir = 1;
+				}
 				kick();
 				still();
 			},
+			reticle: () => lastReticle,
 			focusTo: (id: string) => {
 				const i = items.findIndex((it) => it.id === id);
 				if (i >= 0) {
@@ -1258,7 +1292,18 @@
 		selectHandler = (i: number) => {
 			if (approach.active) return;
 			setFocus(i, false);
+			// 押した惑星のレティクル (焦点でなければ、その惑星の見かけの大きさから)
+			const pj = lastProj[i];
+			if (pj) lastReticle = { x: pj.x, y: pj.y, r: Math.max(20, pj.rpx * 0.95 + 8) };
+			// 着陸 = 到着。まだ完成していなければ、寄りながらグリッチで完成する (BH06 と同じ規則)
+			const pl = planets[i];
+			if (!pl.done && builtT >= 1) {
+				pl.done = true;
+				pl.glitchT = prefersReduced ? -1 : 0;
+				if (prefersReduced) pl.pCur = 1;
+			}
 			approach.active = true;
+			approach.dir = 1;
 			approach.t = 0;
 			kick();
 			still();
