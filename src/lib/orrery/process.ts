@@ -68,8 +68,31 @@ export type Axis = {
 	split: number; // 工程の中央 (p = 0.5) が来る位置 (軸上 0..1)
 	span: number; // p が 0 → 1 に進む軸上の長さ (立体の工程)
 	uiSpan: number; // 図面の UI の工程の長さ (立体より緩やかに、画面の端まで薄れていく)
-	dir: [number, number]; // CSS の座標 (x 右、y 下)。(1,0) = 左→右、(1,-1) = 左下→右上
+	dir: [number, number]; // 正規化した CSS の座標 (x/W 右、y/H 下)。GAZE_DIR を使う
 };
+
+/**
+ * 視線の順に工程を進める (BH08)。
+ *
+ * 横書きの画面の視線は Z をたどる: 左上 → 右上 → (斜めに戻って) 左下 → 右下。
+ * 工程 (製図 → 完成) をこの順番にそろえる: 四隅の t が 左上 0、右上 1/3、左下 2/3、右下 1 になるよう、
+ * 画面の正規化座標 (x/W, y/H) で dir = (1, 2) とする。
+ *   t = ((x/W − ½)·1 + (y/H − ½)·2) / 3 + ½
+ *   → 左上 0、右上 ⅓、左下 ⅔、右下 1 (等間隔)
+ * 画面の比によらず同じ式。px で見た向きは比で変わる (横長ほど縦に、縦長ほど対角に寝る)。
+ *   1440×900 → 水平から 72.6°、390×844 → 42.7°
+ */
+export const GAZE_DIR: [number, number] = [1, 2];
+
+/** 軸の向き (px の空間で、真下から右へ何 rad 回っているか)。カメラのロールはこれに合わせる */
+export function gazeAngle(dir: [number, number], W: number, H: number) {
+	return Math.atan2(dir[0] / W, dir[1] / H);
+}
+
+/** 半径 r px の円が、軸上で占める t の幅の半分 */
+export function axisHalf(dir: [number, number], r: number, W: number, H: number) {
+	return (r * Math.hypot(dir[0] / W, dir[1] / H)) / (Math.abs(dir[0]) + Math.abs(dir[1]));
+}
 
 /** 軸上の位置 t (0..1、CSS の linear-gradient と同じ定義) */
 export function axisT(axis: Axis, x: number, y: number, W: number, H: number) {

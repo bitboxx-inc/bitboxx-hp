@@ -52,6 +52,9 @@
 		patchLine,
 		patchSurface,
 		axisT,
+		axisHalf,
+		GAZE_DIR,
+		gazeAngle,
 		fadeAt,
 		gradientLine,
 		gradientStops,
@@ -443,7 +446,9 @@
 		// ── カメラ ──
 		const CAM_DIST = 13.2;
 		const CAM_EL = 0.42; // 仰角 (rad) ≈ 24°
-		const AZ_OFFSET = 0.3; // 焦点の惑星を正面からわずかに外す (寸法線が斜めに入る)
+		// 焦点の惑星を正面から外す方位 (resize で決まる)。焦点が「中心 → 画面の右下の隅」の線上
+		// (視線の終点の方向) に来るように解く。デスクトップ ≈ 0.33、縦長は負 (≈ −0.2)
+		let azOffset = 0.3;
 		const ORIGIN = new THREE.Vector3();
 		const lookAt = new THREE.Vector3();
 		const camBase = new THREE.Vector3();
@@ -453,6 +458,7 @@
 		const camUp = new THREE.Vector3();
 		let camAz = 0; // 現在の方位
 		let camRoll = 0;
+		let rollTarget = 0; // 軌道の手前 (完成の側) が工程の軸の向きを向くロール (resize で決まる)
 		let camEl = CAM_EL;
 
 		// ── 入力状態 ──
@@ -537,8 +543,15 @@
 			renderer.getDrawingBufferSize(proc.uPRes.value);
 			uDpr.value = renderer.getPixelRatio();
 			proc.uPBandPx.value = 6 * uDpr.value;
-			// 工程の軸: 横長は左 → 右。縦長は (カメラのロールで惑星が左下 → 右上に並ぶので) 左下 → 右上
-			axis.dir = W < H ? [1, -1] : [1, 0];
+			// 工程の軸: 視線の Z の順 (左上 → 右上 → 左下 → 右下)。画面の比によらず同じ式 (process.ts)
+			axis.dir = GAZE_DIR;
+			rollTarget = -gazeAngle(axis.dir, W, H);
+			// 正射影で近似: 方位の差 δ の点は、ロール前の画面で水平から α 下に見える
+			//   tan α = sin(仰角)·cos δ / sin δ。ロール後に隅の向きになる α = 隅の角 + ロール を解く
+			const pfR = Math.min(1, Math.max(0, (1 - W / Math.max(1, H)) / 0.42));
+			const sinEl = Math.sin(CAM_EL + pfR * 0.12);
+			const alpha = Math.atan2(H, W) - rollTarget;
+			azOffset = Math.atan2(sinEl * Math.cos(alpha), Math.sin(alpha));
 			proc.uPDir.value.set(axis.dir[0], axis.dir[1]);
 			lastMaskSplit = -1;
 		};
@@ -624,7 +637,7 @@
 
 			// 惑星: ケプラー運動
 			// 正面の方位 = カメラが向いている焦点の位置 (視差とドラッグの分は除く)
-			const frontAz = camAz + focusOmega / 2.6 - AZ_OFFSET - dragOffset - mx * 0.1;
+			const frontAz = camAz + focusOmega / 2.6 - azOffset - dragOffset - mx * 0.1;
 			proc.uPFrontAz.value = frontAz;
 			for (let i = 0; i < planets.length; i++) {
 				const pl = planets[i];
@@ -691,7 +704,7 @@
 			// カメラ — 焦点の惑星の方位を追う (最短の向きで滑らかに)
 			const fp = planets[focusIndex];
 			const fpos = fp.group.position;
-			const targetAz = Math.atan2(fpos.z, fpos.x) + AZ_OFFSET + dragOffset + mx * 0.1;
+			const targetAz = Math.atan2(fpos.z, fpos.x) + azOffset + dragOffset + mx * 0.1;
 			camAz += norm(targetAz - camAz) * ease(2.6, dt);
 			const aspect = W / Math.max(1, H);
 			const pf = Math.min(1, Math.max(0, (1 - aspect) / 0.42)); // 縦長の度合い
@@ -706,8 +719,9 @@
 				Math.sin(camEl) * dist,
 				Math.sin(camAz) * Math.cos(camEl) * dist
 			);
-			// 構図: 中心と焦点の惑星の間を少し見る
-			lookAt.copy(fpos).multiplyScalar(0.22);
+			// 構図: 軌道の中心を光軸に置く。中心から横にずらして見ると、透視で軌道が斜めに歪む
+			// (BH04〜BH07 の「右下がり」の原因)。傾きはロールだけで、理屈どおりに決める
+			lookAt.copy(ORIGIN);
 			let appE = 0;
 			if (approach.active) {
 				appE = easeInOut(Math.min(1, approach.t));
@@ -720,8 +734,9 @@
 			}
 			camera.up.set(0, 1, 0);
 			camera.lookAt(lookAt);
-			// 縦長: 軌道面を倒す代わりにカメラを光軸まわりに回す (惑星が対角に並ぶ)
-			camRoll += (-pf * 0.72 - camRoll) * ease(3.5, dt);
+			// 傾き: 軌道の手前 (正面 = 完成の位置) を、工程の軸の向き (視線の終点 = 右下) へ向ける。
+			// 奥 (製図) は視線の入口 = 左上の側に来る。横長は 17°、縦長は 47° ほど (左下がり→右上がりの「/」)
+			camRoll += (rollTarget - camRoll) * ease(3.5, dt);
 			camera.rotateZ(camRoll);
 			camera.updateMatrixWorld();
 
@@ -735,9 +750,7 @@
 				tmp2.setFromMatrixColumn(camera.matrixWorld, 1).multiplyScalar(CUBE * 0.62);
 				const ce = projectPx(tmp2);
 				const cr = Math.hypot(ce.x - cc.x, ce.y - cc.y);
-				const [adx, ady] = axis.dir;
-				const halfT =
-					(cr * 0.85 * (Math.abs(adx) / W + Math.abs(ady) / H)) / (Math.abs(adx) + Math.abs(ady));
+				const halfT = axisHalf(axis.dir, cr * 0.85, W, H);
 				const spanT = Math.min(0.9, Math.max(0.12, (halfT * 2) / 0.46));
 				// デスクトップはポインタで境目がゆっくり動く (立方体の幅の ±1/3 程度)
 				const splitT = axisT(axis, cc.x, cc.y, W, H) + (fixedAxis ? 0 : mx * spanT * 0.35);
@@ -877,8 +890,11 @@
 					const lx = Math.min(W - hw - 10, Math.max(hw + 10, cx));
 					const ly = Math.min(H - safeBottom - hh, Math.max(safeTop + hh, cy));
 					const b = { x0: lx - hw, y0: ly - hh, x1: lx + hw, y1: ly + hh };
+					// ラベル同士は少しでも重なれば強く避ける (面積だけだと数 px の接触を許してしまう)
+					const ovL = overlapArea(b, blocked);
 					const score =
-						overlapArea(b, blocked) * 4 +
+						(ovL > 0 ? 5000 : 0) +
+						ovL * 4 +
 						overlapArea(b, disks) * 2 +
 						Math.hypot(lx - cx, ly - cy) * 3 +
 						k * 6; // 同点なら外向きを優先
@@ -1229,7 +1245,7 @@
 					setFocus(i, false);
 					// 方位を即座に合わせる (戻ったときに大きく振らない)
 					const p = orbitAt(planets[i].el, simT);
-					camAz = Math.atan2(p.z, p.x) + AZ_OFFSET;
+					camAz = Math.atan2(p.z, p.x) + azOffset;
 				}
 			},
 			setPaused: (p: boolean) => {
