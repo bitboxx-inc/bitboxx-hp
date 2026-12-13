@@ -23,6 +23,8 @@
 	 * - 工程グラデーション (BH05, src/lib/orrery/process.ts): 一枚の絵の中で、製図 → ワイヤー →
 	 *   クレイ → 仕上げ途中 → 完成 が画面の軸に沿って連続して見える。立体・線はシェーダで、
 	 *   図面の UI は同じ曲線の CSS マスクで濃さを変える。
+	 * - 軌道の工程 (BH06): 惑星は軌道上の位置で工程が決まる。後方は製図、正面に近づくほど進み、
+	 *   正面に着いた瞬間にグリッチで完成へスナップする (src/lib/orrery/glitch.ts)。
 	 */
 	import { createEventDispatcher, onMount } from 'svelte';
 	import { base } from '$app/paths';
@@ -40,9 +42,15 @@
 		CURVES,
 		createUniforms,
 		createPaper,
+		createObjUniforms,
+		frontProcess,
+		FRONT,
+		orbitAttributes,
+		patchOrbit,
+		smooth,
+		type ObjUniforms,
 		patchLine,
 		patchSurface,
-		processAt,
 		axisT,
 		fadeAt,
 		gradientLine,
@@ -51,6 +59,7 @@
 		type Axis,
 		type LineKind
 	} from '$lib/orrery/process';
+	import { createGlitch } from '$lib/orrery/glitch';
 
 	export let items: OrreryItem[] = [];
 	/** コンテンツのウィンドウを開いている間は true (描画を止める) */
@@ -65,6 +74,7 @@
 	// 図面の UI
 	let svgEl: SVGSVGElement;
 	let centerMarks: SVGPathElement;
+	let planetMarks: SVGPathElement[] = [];
 	let dimSolid: SVGPathElement, dimHidden: SVGPathElement, dimText: SVGTextElement;
 	let apsQ: SVGGElement, apsBigQ: SVGGElement;
 	let apsQText: SVGTextElement, apsBigQText: SVGTextElement;
@@ -119,7 +129,8 @@
 		const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 		// ── 比較撮影・計測用のフック (本番では未定義 → 既定値) ──
-		type Tune = { tier?: 'high' | 'low'; t0?: number; freeze?: boolean };
+		// timeScale: 撮影用に時間の進みを遅くする (グリッチの途中を撮るため)
+		type Tune = { tier?: 'high' | 'low'; t0?: number; freeze?: boolean; timeScale?: number };
 		const tune = ((window as unknown as { __orreryTune?: Tune }).__orreryTune ?? {}) as Tune;
 
 		// ── 品質の段 ── 小さい画面・タッチ主体・非力な端末は low。
@@ -161,13 +172,18 @@
 		// 製図の紙 (方眼) はキャンバスの中で描く
 		const uDpr = { value: renderer.getPixelRatio() };
 		scene.add(createPaper(proc, uDpr));
+		// 完成の瞬間のグリッチ (写し取り + 板 1 枚)。デスクトップの high だけ。
+		// モバイル・low は帯ごとの完成 (シェーダの uniform だけ) にとどめ、ずれは出さない
+		const glitch = createGlitch(renderer);
+		const glitchShift = tier === 'high' && !coarse && !small && !prefersReduced;
 
 		// ── 線の材質 (インク)。霧が効くので奥の線は自然に薄くなる ──
-		const lineMat = (opacity: number, kind: LineKind) =>
+		const lineMat = (opacity: number, kind: LineKind, obj?: ObjUniforms) =>
 			patchLine(
 				new THREE.LineBasicMaterial({ color: INK, transparent: true, opacity, depthWrite: false }),
 				kind,
-				proc
+				proc,
+				obj
 			);
 
 		// ── 黄道面の極座標グリッド (1 u ごとの同心円 + 30° ごとの放射線)。ごく薄く ──
@@ -223,10 +239,11 @@
 		const addDrawing = (
 			geo: THREE.BufferGeometry,
 			parent: THREE.Object3D,
-			wireSrc?: THREE.BufferGeometry
+			wireSrc?: THREE.BufferGeometry,
+			mats = { draft: draftMat, wire: wireMat }
 		) => {
-			parent.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), draftMat));
-			parent.add(new THREE.LineSegments(new THREE.WireframeGeometry(wireSrc ?? geo), wireMat));
+			parent.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), mats.draft));
+			parent.add(new THREE.LineSegments(new THREE.WireframeGeometry(wireSrc ?? geo), mats.wire));
 			geo.dispose();
 			wireSrc?.dispose();
 		};
@@ -244,6 +261,12 @@
 			orbit: THREE.LineLoop;
 			el: (typeof ORBITS)[number];
 			state: ReturnType<typeof orbitAt>;
+			// 軌道の工程 (BH06)
+			obj: ObjUniforms;
+			delta: number; // 正面からの方位の差 [rad]
+			pCur: number; // 今の工程値 (到着後は 1)
+			done: boolean; // 正面に着いて完成している
+			glitchT: number; // グリッチの進み 0..1 (負 = なし)
 		};
 		const planets: Planet[] = [];
 		const hitMeshes: THREE.Mesh[] = [];
@@ -252,13 +275,45 @@
 		items.forEach((it, i) => {
 			const el = ORBITS[i % ORBITS.length];
 			const group = new THREE.Group();
-			addDrawing(solidGeo(it.solid), group);
+			// 惑星の線と面は、この惑星の工程値 (obj) を見る
+			const obj = createObjUniforms(i * 7.13 + 1.7);
+			addDrawing(solidGeo(it.solid), group, undefined, {
+				draft: lineMat(0.8, 'draft', obj),
+				wire: lineMat(0.34, 'wire', obj)
+			});
 			scene.add(group);
+			// 軌道 = 工程ライン: 後方は点線で薄く、正面に近づくほど実線で濃く
+			const pts = orbitPath(el, 256);
+			const oa = orbitAttributes(pts);
 			const og = new THREE.BufferGeometry();
-			og.setAttribute('position', new THREE.Float32BufferAttribute(orbitPath(el, 256), 3));
-			const orbit = new THREE.LineLoop(og, lineMat(0.2, 'orbit'));
+			og.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+			og.setAttribute('aAng', new THREE.BufferAttribute(oa.ang, 1));
+			og.setAttribute('aDist', new THREE.BufferAttribute(oa.dist, 1));
+			const orbit = new THREE.LineLoop(
+				og,
+				patchOrbit(
+					new THREE.LineBasicMaterial({
+						color: INK,
+						transparent: true,
+						opacity: 0.2,
+						depthWrite: false
+					}),
+					proc
+				)
+			);
 			scene.add(orbit);
-			planets.push({ fs: 0, group, orbit, el, state: orbitAt(el, 0) });
+			planets.push({
+				fs: 0,
+				group,
+				orbit,
+				el,
+				state: orbitAt(el, 0),
+				obj,
+				delta: Math.PI,
+				pCur: 0,
+				done: false,
+				glitchT: -1
+			});
 			const hit = new THREE.Mesh(hitGeo, hitMat);
 			scene.add(hit);
 			hitMeshes.push(hit);
@@ -345,15 +400,31 @@
 					(o as THREE.Mesh).material = lowGlass;
 					m.dispose();
 				}
-				// クレイ → 仕上げの工程をシェーダに足す
-				patchSurface((o as THREE.Mesh).material as THREE.MeshStandardMaterial, proc);
 			});
+			// クレイ → 仕上げの工程をシェーダに足す。立方体は画面位置 (BH05)、
+			// 惑星は自分の工程値 (BH06)。枠の材質は 5 つで共有されているので、惑星ごとに複製する
 			const cubeModel = root.getObjectByName('cube');
-			if (cubeModel) cube.add(cubeModel);
+			if (cubeModel) {
+				cubeModel.traverse((o) => {
+					const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+					if (m) patchSurface(m, proc);
+				});
+				cube.add(cubeModel);
+			}
+			const originals = new Set<THREE.Material>();
 			items.forEach((it, i) => {
 				const s = root.getObjectByName(it.solid);
-				if (s) planets[i].group.add(s);
+				if (!s) return;
+				s.traverse((o) => {
+					const mesh = o as THREE.Mesh;
+					const m = mesh.material as THREE.MeshStandardMaterial | undefined;
+					if (!m) return;
+					originals.add(m);
+					mesh.material = patchSurface(m.clone(), proc, planets[i].obj);
+				});
+				planets[i].group.add(s);
 			});
+			originals.forEach((m) => m.dispose());
 			builtT = 0;
 			loaded = true;
 			still();
@@ -465,6 +536,7 @@
 			svgEl?.setAttribute('viewBox', `0 0 ${W} ${H}`);
 			renderer.getDrawingBufferSize(proc.uPRes.value);
 			uDpr.value = renderer.getPixelRatio();
+			proc.uPBandPx.value = 6 * uDpr.value;
 			// 工程の軸: 横長は左 → 右。縦長は (カメラのロールで惑星が左下 → 右上に並ぶので) 左下 → 右上
 			axis.dir = W < H ? [1, -1] : [1, 0];
 			proc.uPDir.value.set(axis.dir[0], axis.dir[1]);
@@ -532,11 +604,25 @@
 		let snapAll = false;
 		const ease = (k: number, dt: number) => (snapAll ? 1 : Math.min(1, dt * k));
 		let simT = tune.t0 ?? 0;
+		// 検証用: 惑星ごとの工程の状態 (__orreryTune があるときだけ)
+		const dbg = (window as unknown as { __orreryInfo?: Record<string, unknown> }).__orreryInfo;
+		if (dbg)
+			dbg.planets = () =>
+				planets.map((p, i) => ({
+					delta: p.delta,
+					p: p.pCur,
+					done: p.done,
+					glitchT: p.glitchT,
+					focus: i === focusIndex
+				}));
 		let lastReadout = -1;
 		const frame = (time: number, dt: number) => {
 			if (!tune.freeze && !prefersReduced) simT += dt;
 
 			// 惑星: ケプラー運動
+			// 正面の方位 = カメラが向いている焦点の位置 (視差とドラッグの分は除く)
+			const frontAz = camAz - AZ_OFFSET - dragOffset - mx * 0.1;
+			proc.uPFrontAz.value = frontAz;
 			for (let i = 0; i < planets.length; i++) {
 				const pl = planets[i];
 				const s = orbitAt(pl.el, simT);
@@ -554,6 +640,32 @@
 				pl.fs += ((focused ? 1 : 0) - pl.fs) * ease(5, dt);
 				g.scale.setScalar(1 + 0.15 * pl.fs);
 				(pl.orbit.material as THREE.LineBasicMaterial).opacity = 0.16 + 0.4 * pl.fs;
+
+				// 軌道の工程: 正面 (焦点の位置) からの方位の差で決まる。到着で完成へスナップ
+				pl.delta = Math.abs(norm(Math.atan2(s.z, s.x) - frontAz));
+				const pre = frontProcess(pl.delta);
+				const ready = prefersReduced || builtT >= 1;
+				if (!pl.done && ready && pl.delta < FRONT.snap) {
+					pl.done = true;
+					pl.glitchT = prefersReduced ? -1 : 0;
+				} else if (pl.done && pl.delta > FRONT.release) {
+					pl.done = false;
+				}
+				if (pl.glitchT >= 0) {
+					pl.glitchT += dt / FRONT.glitchSec;
+					if (pl.glitchT >= 1) {
+						pl.glitchT = -1;
+						pl.pCur = 1;
+					}
+				}
+				if (pl.glitchT < 0) {
+					// 完成は瞬時 (グリッチの終わり)、離れるときはゆっくり製図へ戻る
+					const target = pl.done ? 1 : pre;
+					pl.pCur =
+						pl.done || prefersReduced ? target : pl.pCur + (target - pl.pCur) * ease(1.6, dt);
+				}
+				pl.obj.uPObj.value = pl.glitchT >= 0 ? pre : pl.pCur;
+				pl.obj.uPGlitch.value = pl.glitchT >= 0 ? pl.glitchT : -1;
 			}
 			setApse(focusIndex);
 
@@ -630,6 +742,19 @@
 				updateMasks();
 			}
 			renderer.render(scene, camera);
+			// グリッチの窓の間だけ: 惑星のまわりを写し取り、帯ごとにずらして描き直す
+			if (glitchShift) {
+				const gp = planets.find((p) => p.glitchT >= 0);
+				if (gp) {
+					const c = projectPx(gp.group.position);
+					const cx = c.x,
+						cy = c.y;
+					tmp2.setFromMatrixColumn(camera.matrixWorld, 1);
+					tmp2.multiplyScalar(0.4 * gp.group.scale.x).add(gp.group.position);
+					const top = projectPx(tmp2);
+					glitch.draw(cx, cy, Math.hypot(top.x - cx, top.y - cy), gp.glitchT, gp.obj.uPSeed.value);
+				}
+			}
 
 			// ── DOM オーバーレイ ──
 			const cubeC = projectPx(ORIGIN);
@@ -768,8 +893,20 @@
 					d += `M${(x - L).toFixed(1)},${y.toFixed(1)}H${(x + L).toFixed(1)}M${x.toFixed(1)},${(y - L).toFixed(1)}V${(y + L).toFixed(1)}`;
 				};
 				mark(cubeC.x, cubeC.y, cubeR * 1.3);
-				for (const p of proj) if (!p.hidden && !p.occluded) mark(p.x, p.y, p.rpx * 1.35 + 6);
 				centerMarks.setAttribute('d', d);
+				// 惑星の中心線は、その惑星の工程 (軌道) で濃さが決まる
+				proj.forEach((p, i) => {
+					const el = planetMarks[i];
+					if (!el) return;
+					d = '';
+					if (!p.hidden && !p.occluded) mark(p.x, p.y, p.rpx * 1.35 + 6);
+					el.setAttribute('d', d);
+					const pe = planets[i].glitchT >= 0 ? planets[i].obj.uPObj.value : planets[i].pCur;
+					el.style.strokeOpacity = (
+						0.5 *
+						(1 - smooth(CURVES.draftOut, Math.min(pe, builtT < 0 ? 0 : proc.uPBuilt.value)))
+					).toFixed(3);
+				});
 			}
 
 			// レティクル (sakura の一点)
@@ -904,10 +1041,9 @@
 					y: sg(s.y),
 					z: sg(s.z),
 					...(() => {
-						const pv = Math.min(
-							processAt(axis, fpPx.x, fpPx.y, W, H),
-							builtT < 0 ? 0 : proc.uPBuilt.value
-						);
+						// 惑星の実際の工程 (軌道の工程。到着していれば完成)
+						const fpl = planets[focusIndex];
+						const pv = Math.min(fpl.done ? 1 : fpl.pCur, builtT < 0 ? 0 : proc.uPBuilt.value);
 						const st = stageOf(pv);
 						return { stage: `${st.n} ${st.name}`, p: fx(pv, 2) };
 					})()
@@ -936,7 +1072,7 @@
 			!prefersReduced && visible && onScreen && !(isPaused && !(approach.active && approach.t < 1));
 		const loop = (now: number) => {
 			raf = 0;
-			const dt = Math.min(0.05, (now - last) / 1000);
+			const dt = Math.min(0.05, (now - last) / 1000) * (tune.timeScale ?? 1);
 			last = now;
 			if (approach.active && approach.t < 1) approach.t = Math.min(1, approach.t + dt / 0.85);
 			frame(now / 1000, dt);
@@ -1132,6 +1268,7 @@
 				}
 			});
 			envTex?.dispose();
+			glitch.dispose();
 			renderer.dispose();
 		};
 	});
@@ -1167,6 +1304,10 @@
 		</defs>
 		<!-- 製図の中心線 (一点鎖線の十字)。製図側でだけ見える -->
 		<path bind:this={centerMarks} class="center-ln" />
+		{#each items as it, i (it.id)}<path
+				bind:this={planetMarks[i]}
+				class="planet-center-ln"
+			/>{/each}
 		<g class="dim">
 			<path bind:this={dimSolid} class="ln ui-ln" />
 			<path bind:this={dimHidden} class="ln hidden-ln ui-ln" />
@@ -1321,6 +1462,12 @@
 	.drafting :global(.ui-ln.hidden-ln) {
 		stroke: url(#bh05-ui);
 		stroke-opacity: 0.4;
+	}
+	.drafting :global(.planet-center-ln) {
+		fill: none;
+		stroke: #111014;
+		stroke-width: 0.75px;
+		stroke-dasharray: 10 2.5 1.5 2.5;
 	}
 	.drafting :global(.center-ln) {
 		fill: none;

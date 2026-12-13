@@ -8,6 +8,10 @@
  * 縦長は左下 → 右上) に沿って線形に進む。各工程の「効き」は p の smoothstep 曲線 (CURVES) で決め、
  * 同じ曲線を GLSL (立体・線・方眼の紙) と SVG のグラデーション (図面の UI) の両方に使う。
  * だから 3D と図面の UI の境目がずれない。
+ *
+ * BH06: 惑星だけは画面位置ではなく「軌道上の位置」で工程が決まる (frontProcess)。
+ * 軌道の後方では製図、正面 (焦点の位置) に近づくほど進み、正面に着いた瞬間に
+ * 帯ごとに完成へスナップする (グリッチ)。立方体と図面の UI は BH05 の画面位置のまま。
  */
 import * as THREE from 'three';
 
@@ -39,7 +43,23 @@ export const STAGES = [
 
 export const stageOf = (p: number) => STAGES.find((s) => p < s.until) ?? STAGES[4];
 
-const smooth = (r: Ramp, x: number) => {
+/**
+ * 軌道の工程 (BH06)。δ = 正面 (焦点の位置) からの方位の差 [rad, 0..π]。
+ * - 後方 (δ = π) は製図 (p = 0)。正面に近づくほど進むが、着くまでは仕上げ途中 (0.7) で止める。
+ * - δ < snap で「到着」: グリッチで完成 (p = 1) にスナップ。δ > release まで完成のまま (ヒステリシス)。
+ */
+export const FRONT = {
+	snap: 0.04,
+	release: 0.45,
+	preMax: 0.7, // 到着前の上限 (仕上げ途中)
+	glitchSec: 0.36 // グリッチの長さ
+} as const;
+export const frontProcess = (delta: number) => {
+	const k = 1 - Math.min(1, Math.max(0, delta / Math.PI));
+	return FRONT.preMax * Math.pow(k, 1.6);
+};
+
+export const smooth = (r: Ramp, x: number) => {
 	const t = Math.min(1, Math.max(0, (x - r[0]) / (r[1] - r[0])));
 	return t * t * (3 - 2 * t);
 };
@@ -75,6 +95,25 @@ export type ProcessUniforms = {
 	uPBuilt: { value: number };
 	uPUiSpan: { value: number };
 	uPClay: { value: THREE.Color };
+	uPFrontAz: { value: number }; // 正面の方位 (軌道の工程ライン用)
+	uPBandPx: { value: number }; // グリッチの帯の高さ (デバイス px)
+};
+
+/** 立体ごとの工程 (BH06)。uPObj < 0 なら画面位置 (BH05) に従う */
+export type ObjUniforms = {
+	uPObj: { value: number }; // この立体の工程値 (到着前の値)
+	uPGlitch: { value: number }; // グリッチの進み 0..1 (負 = なし)
+	uPSeed: { value: number };
+};
+export const createObjUniforms = (seed = 0): ObjUniforms => ({
+	uPObj: { value: 0 },
+	uPGlitch: { value: -1 },
+	uPSeed: { value: seed }
+});
+const SCREEN_OBJ: ObjUniforms = {
+	uPObj: { value: -1 },
+	uPGlitch: { value: -1 },
+	uPSeed: { value: 0 }
 };
 
 export function createUniforms(): ProcessUniforms {
@@ -86,7 +125,9 @@ export function createUniforms(): ProcessUniforms {
 		uPBuilt: { value: 0 },
 		uPUiSpan: { value: 0.9 },
 		// クレイ = 無地の下地。柔らかい面の色 #F6F6F4 (ブランドの面の色) をマットに
-		uPClay: { value: new THREE.Color(0xf6f6f4) }
+		uPClay: { value: new THREE.Color(0xf6f6f4) },
+		uPFrontAz: { value: 0 },
+		uPBandPx: { value: 6 }
 	};
 }
 
@@ -98,6 +139,14 @@ uniform vec2 uPRes;
 uniform float uPBuilt;
 uniform float uPUiSpan;
 uniform vec3 uPClay;
+uniform float uPFrontAz;
+uniform float uPBandPx;
+uniform float uPObj;
+uniform float uPGlitch;
+uniform float uPSeed;
+float procHash(vec2 q) {
+	return fract(sin(dot(q, vec2(12.9898, 78.233))) * 43758.5453);
+}
 // 軸上の位置 t。gl_FragCoord は左下原点なので、CSS (左上原点) にそろえてから軸へ射影する
 float procT() {
 	vec2 u = gl_FragCoord.xy / uPRes;
@@ -105,7 +154,18 @@ float procT() {
 	return dot(c, uPDir) / (abs(uPDir.x) + abs(uPDir.y)) + 0.5;
 }
 // 工程値 p。読み込み直後は全体が製図から組み上がる (uPBuilt: 0 → 1)
+// 惑星 (uPObj >= 0) は軌道の工程。グリッチ中は画面の横の帯ごとに、到着前の値か完成 (1) かを
+// 選ぶ。帯の選び方は約 45 Hz で変わり、進むほど完成の帯が増える = 「描画が完了していく」
 float procP() {
+	if (uPObj >= 0.0) {
+		float p = uPObj;
+		if (uPGlitch >= 0.0) {
+			float band = floor(gl_FragCoord.y / uPBandPx);
+			float stepN = floor(uPGlitch * 16.0);
+			p = procHash(vec2(band, stepN + uPSeed)) < pow(uPGlitch, 0.8) ? 1.0 : uPObj;
+		}
+		return min(p, uPBuilt);
+	}
 	return min(clamp(0.5 + (procT() - uPSplit) / uPSpan, 0.0, 1.0), uPBuilt);
 }
 // 図面の UI 用の工程値 (同じ中心、より長い区間)
@@ -127,8 +187,12 @@ const LINE_CURVE = {
 } as const;
 export type LineKind = keyof typeof LINE_CURVE;
 
-const share = (shader: THREE.WebGLProgramParametersWithUniforms, u: ProcessUniforms) => {
-	Object.assign(shader.uniforms, u);
+const share = (
+	shader: THREE.WebGLProgramParametersWithUniforms,
+	u: ProcessUniforms,
+	obj: ObjUniforms = SCREEN_OBJ
+) => {
+	Object.assign(shader.uniforms, u, obj);
 	shader.fragmentShader = shader.fragmentShader.replace(
 		'#include <clipping_planes_pars_fragment>',
 		'#include <clipping_planes_pars_fragment>\n' + COMMON
@@ -136,9 +200,14 @@ const share = (shader: THREE.WebGLProgramParametersWithUniforms, u: ProcessUnifo
 };
 
 /** 線 (LineBasic / LineDashed) — 工程に応じて濃さだけ変える */
-export function patchLine(mat: THREE.LineBasicMaterial, kind: LineKind, u: ProcessUniforms) {
+export function patchLine(
+	mat: THREE.LineBasicMaterial,
+	kind: LineKind,
+	u: ProcessUniforms,
+	obj?: ObjUniforms
+) {
 	mat.onBeforeCompile = (shader) => {
-		share(shader, u);
+		share(shader, u, obj);
 		shader.fragmentShader = shader.fragmentShader.replace(
 			'#include <opaque_fragment>',
 			`{ float pP = procP(); float pU = procPui(); diffuseColor.a *= ${LINE_CURVE[kind]}; }\n#include <opaque_fragment>`
@@ -154,9 +223,13 @@ export function patchLine(mat: THREE.LineBasicMaterial, kind: LineKind, u: Proce
  * - 仕上げ fin: 色 (クレイ → 素材・印刷)、金属度 (0 → 素材)、粗さ (0.9 → 素材 = 磨かれていく)、
  *   法線 (平ら → ヘアライン)、ガラスの透過 (0 → 素材 = 半分透ける)、クリアコート
  */
-export function patchSurface(mat: THREE.MeshStandardMaterial, u: ProcessUniforms) {
+export function patchSurface(
+	mat: THREE.MeshStandardMaterial,
+	u: ProcessUniforms,
+	obj?: ObjUniforms
+) {
 	mat.onBeforeCompile = (shader) => {
-		share(shader, u);
+		share(shader, u, obj);
 		let fs = shader.fragmentShader;
 		fs = fs.replace(
 			'#include <alphahash_fragment>',
@@ -247,7 +320,7 @@ export function fadeAt(
  */
 export function createPaper(u: ProcessUniforms, dpr: { value: number }) {
 	const mat = new THREE.ShaderMaterial({
-		uniforms: { ...u, uDpr: dpr, uInk: { value: new THREE.Color(0x111014) } },
+		uniforms: { ...u, ...SCREEN_OBJ, uDpr: dpr, uInk: { value: new THREE.Color(0x111014) } },
 		vertexShader: /* glsl */ `
 			void main() { gl_Position = vec4(position.xy, 0.9999, 1.0); }`,
 		fragmentShader: /* glsl */ `
@@ -275,4 +348,58 @@ export function createPaper(u: ProcessUniforms, dpr: { value: number }) {
 	mesh.frustumCulled = false;
 	mesh.renderOrder = -10;
 	return mesh;
+}
+
+/**
+ * 軌道 = 工程ライン (BH06)。後方は点線 (製図の想像線) で薄く、正面に近づくほど実線で濃くなる。
+ * 頂点ごとの方位 aAng と、線に沿った長さ aDist を持つ LineLoop に使う。
+ */
+export function patchOrbit(mat: THREE.LineBasicMaterial, u: ProcessUniforms) {
+	mat.onBeforeCompile = (shader) => {
+		share(shader, u);
+		shader.vertexShader = shader.vertexShader
+			.replace(
+				'void main() {',
+				'attribute float aAng;\nattribute float aDist;\nvarying float vAng;\nvarying float vDist;\nvoid main() {'
+			)
+			.replace('#include <begin_vertex>', '#include <begin_vertex>\nvAng = aAng;\nvDist = aDist;');
+		shader.fragmentShader = shader.fragmentShader
+			.replace('void main() {', 'varying float vAng;\nvarying float vDist;\nvoid main() {')
+			.replace(
+				'#include <opaque_fragment>',
+				`{
+					float pU = procPui();
+					diffuseColor.a *= ${LINE_CURVE.orbit};
+					float d = abs(mod(vAng - uPFrontAz + 3.14159265, 6.2831853) - 3.14159265);
+					float k = 1.0 - smoothstep(0.35, 2.4, d);
+					if (fract(vDist / 0.16) > mix(0.42, 1.01, smoothstep(0.3, 0.8, k))) discard;
+					diffuseColor.a *= mix(0.45, 1.0, k);
+				}
+				#include <opaque_fragment>`
+			);
+	};
+	mat.customProgramCacheKey = () => 'bh06-orbit';
+	return mat;
+}
+
+/** 軌道の頂点 (xyz の並び) に方位と累積の長さを付ける */
+export function orbitAttributes(pts: number[]) {
+	const n = pts.length / 3;
+	const ang = new Float32Array(n),
+		dist = new Float32Array(n);
+	let acc = 0;
+	for (let k = 0; k < n; k++) {
+		const x = pts[k * 3],
+			y = pts[k * 3 + 1],
+			z = pts[k * 3 + 2];
+		ang[k] = Math.atan2(z, x);
+		if (k > 0) {
+			const dx = x - pts[k * 3 - 3],
+				dy = y - pts[k * 3 - 2],
+				dz = z - pts[k * 3 - 1];
+			acc += Math.hypot(dx, dy, dz);
+		}
+		dist[k] = acc;
+	}
+	return { ang, dist };
 }
