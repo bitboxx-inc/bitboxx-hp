@@ -20,6 +20,9 @@
 	 * - 図面の UI (SVG/DOM): 寸法線 r、近点 q / 遠点 Q、軌道要素の実数、カメラ、縮尺。
 	 *   インクの細線とモノスペース。sakura は焦点のレティクル一点だけ。
 	 * - 描画は必要なときだけ: タブ非表示・画面外・コンテンツ表示中は止める。
+	 * - 工程グラデーション (BH05, src/lib/orrery/process.ts): 一枚の絵の中で、製図 → ワイヤー →
+	 *   クレイ → 仕上げ途中 → 完成 が画面の軸に沿って連続して見える。立体・線はシェーダで、
+	 *   図面の UI は同じ曲線の CSS マスクで濃さを変える。
 	 */
 	import { createEventDispatcher, onMount } from 'svelte';
 	import { base } from '$app/paths';
@@ -33,6 +36,21 @@
 		perihelion,
 		aphelion
 	} from '$lib/orrery/kepler';
+	import {
+		CURVES,
+		createUniforms,
+		createPaper,
+		patchLine,
+		patchSurface,
+		processAt,
+		axisT,
+		fadeAt,
+		gradientLine,
+		gradientStops,
+		stageOf,
+		type Axis,
+		type LineKind
+	} from '$lib/orrery/process';
 
 	export let items: OrreryItem[] = [];
 	/** コンテンツのウィンドウを開いている間は true (描画を止める) */
@@ -46,6 +64,7 @@
 	let reticleEl: HTMLDivElement;
 	// 図面の UI
 	let svgEl: SVGSVGElement;
+	let centerMarks: SVGPathElement;
 	let dimSolid: SVGPathElement, dimHidden: SVGPathElement, dimText: SVGTextElement;
 	let apsQ: SVGGElement, apsBigQ: SVGGElement;
 	let apsQText: SVGTextElement, apsBigQText: SVGTextElement;
@@ -68,7 +87,9 @@
 		v: '',
 		x: '',
 		y: '',
-		z: ''
+		z: '',
+		stage: '',
+		p: ''
 	};
 	let cam = { az: '', el: '', f: '', d: '', t: '' };
 	let loaded = false;
@@ -135,10 +156,19 @@
 		const fog = new THREE.Fog(WHITE, 10.7, 30.2);
 		scene.fog = fog;
 		const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 120);
+		// 工程グラデーションの共有 uniform (全ての立体・線のシェーダが同じ値を見る)
+		const proc = createUniforms();
+		// 製図の紙 (方眼) はキャンバスの中で描く
+		const uDpr = { value: renderer.getPixelRatio() };
+		scene.add(createPaper(proc, uDpr));
 
 		// ── 線の材質 (インク)。霧が効くので奥の線は自然に薄くなる ──
-		const lineMat = (opacity: number) =>
-			new THREE.LineBasicMaterial({ color: INK, transparent: true, opacity, depthWrite: false });
+		const lineMat = (opacity: number, kind: LineKind) =>
+			patchLine(
+				new THREE.LineBasicMaterial({ color: INK, transparent: true, opacity, depthWrite: false }),
+				kind,
+				proc
+			);
 
 		// ── 黄道面の極座標グリッド (1 u ごとの同心円 + 30° ごとの放射線)。ごく薄く ──
 		{
@@ -157,7 +187,7 @@
 			}
 			const g = new THREE.BufferGeometry();
 			g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-			scene.add(new THREE.LineSegments(g, lineMat(0.07)));
+			scene.add(new THREE.LineSegments(g, lineMat(0.07, 'ui')));
 		}
 
 		// ── 中心: 「!?」立方体 ──
@@ -171,8 +201,11 @@
 		);
 		cube.add(cubeHit);
 
-		// ── 設計図 (読み込み前の稜線) ── 原始形状の稜線だけ。生成は一瞬で軽い
-		const blueprintMat = lineMat(0.75);
+		// ── 製図とワイヤーフレーム ── 原始形状から作る線 (生成は一瞬で軽い)。
+		// 製図 = 稜線 (①)、ワイヤー = 三角形分割の網 (②)。どちらも工程値で濃さが決まり、
+		// 製図側にだけ現れる。読み込み前は全体が製図として描かれる。
+		const draftMat = lineMat(0.8, 'draft');
+		const wireMat = lineMat(0.34, 'wire');
 		const solidGeo = (s: string): THREE.BufferGeometry => {
 			switch (s) {
 				case 'tetra':
@@ -187,14 +220,22 @@
 					return new THREE.IcosahedronGeometry(0.32);
 			}
 		};
-		const blueprints: THREE.LineSegments[] = [];
-		const addBlueprint = (geo: THREE.BufferGeometry, parent: THREE.Object3D) => {
-			const l = new THREE.LineSegments(new THREE.EdgesGeometry(geo), blueprintMat);
+		const addDrawing = (
+			geo: THREE.BufferGeometry,
+			parent: THREE.Object3D,
+			wireSrc?: THREE.BufferGeometry
+		) => {
+			parent.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), draftMat));
+			parent.add(new THREE.LineSegments(new THREE.WireframeGeometry(wireSrc ?? geo), wireMat));
 			geo.dispose();
-			parent.add(l);
-			blueprints.push(l);
+			wireSrc?.dispose();
 		};
-		addBlueprint(new THREE.BoxGeometry(CUBE, CUBE, CUBE), cube);
+		// 立方体のワイヤーは 4×4 の格子 (CAD のメッシュの見え方)
+		addDrawing(
+			new THREE.BoxGeometry(CUBE, CUBE, CUBE),
+			cube,
+			new THREE.BoxGeometry(CUBE, CUBE, CUBE, 4, 4, 4)
+		);
 
 		// ── 惑星 ──
 		type Planet = {
@@ -211,11 +252,11 @@
 		items.forEach((it, i) => {
 			const el = ORBITS[i % ORBITS.length];
 			const group = new THREE.Group();
-			addBlueprint(solidGeo(it.solid), group);
+			addDrawing(solidGeo(it.solid), group);
 			scene.add(group);
 			const og = new THREE.BufferGeometry();
 			og.setAttribute('position', new THREE.Float32BufferAttribute(orbitPath(el, 256), 3));
-			const orbit = new THREE.LineLoop(og, lineMat(0.2));
+			const orbit = new THREE.LineLoop(og, lineMat(0.2, 'orbit'));
 			scene.add(orbit);
 			planets.push({ fs: 0, group, orbit, el, state: orbitAt(el, 0) });
 			const hit = new THREE.Mesh(hitGeo, hitMat);
@@ -228,14 +269,18 @@
 		apseGeo.setAttribute('position', new THREE.Float32BufferAttribute(new Array(6).fill(0), 3));
 		const apseLine = new THREE.Line(
 			apseGeo,
-			new THREE.LineDashedMaterial({
-				color: INK,
-				transparent: true,
-				opacity: 0.32,
-				dashSize: 0.22,
-				gapSize: 0.09,
-				depthWrite: false
-			})
+			patchLine(
+				new THREE.LineDashedMaterial({
+					color: INK,
+					transparent: true,
+					opacity: 0.32,
+					dashSize: 0.22,
+					gapSize: 0.09,
+					depthWrite: false
+				}),
+				'ui',
+				proc
+			)
 		);
 		scene.add(apseLine);
 		const apsePts = items.map((_, i) => apsides(ORBITS[i % ORBITS.length]));
@@ -256,7 +301,7 @@
 		// GLTFLoader / meshopt デコーダも動的 import (初回の JS を軽く保つ)。
 		let disposed = false;
 		let envTex: THREE.Texture | null = null;
-		let fadeT = -1; // 設計図のフェード (0..1)。-1 = 未着
+		let builtT = -1; // 読み込み後の組み上がり (0..1)。-1 = 未着 (全体が製図)
 		const loadModels = async () => {
 			const [{ GLTFLoader }, { MeshoptDecoder }, { RoomEnvironment }] = await Promise.all([
 				import('three/examples/jsm/loaders/GLTFLoader.js'),
@@ -285,20 +330,23 @@
 					if (t) t.anisotropy = Math.min(8, maxAniso); // ヘアラインは斜めから見ても潰さない
 				// low: ガラスの透過をやめる (透過は画面をもう一度描く分だけ重い)。
 				// 代わりに薄い反射膜として描く: 環境の映り込みと縁の濃さで「ガラス」と読ませる。
+				// クレイの帯では不透明な面になるので、深度は書く (透明度は仕上げとともに下がる)
 				if (tier === 'low' && m.transmission > 0) {
-					(o as THREE.Mesh).material = new THREE.MeshPhysicalMaterial({
+					const lowGlass = new THREE.MeshPhysicalMaterial({
 						color: WHITE,
 						metalness: 0,
 						roughness: 0.06,
 						transparent: true,
 						opacity: 0.38,
-						depthWrite: false,
 						specularIntensity: 1,
 						clearcoat: 1,
 						clearcoatRoughness: 0.05
 					});
+					(o as THREE.Mesh).material = lowGlass;
 					m.dispose();
 				}
+				// クレイ → 仕上げの工程をシェーダに足す
+				patchSurface((o as THREE.Mesh).material as THREE.MeshStandardMaterial, proc);
 			});
 			const cubeModel = root.getObjectByName('cube');
 			if (cubeModel) cube.add(cubeModel);
@@ -306,7 +354,7 @@
 				const s = root.getObjectByName(it.solid);
 				if (s) planets[i].group.add(s);
 			});
-			fadeT = 0;
+			builtT = 0;
 			loaded = true;
 			still();
 			drawOnce(); // 止まっている間 (コンテンツ表示中) に届いても、背後の 1 枚は実物に描き直す
@@ -367,6 +415,43 @@
 			if (announce) dispatch('focus', items[focusIndex].id);
 		};
 
+		// ── 工程の軸 ── デスクトップはポインタに緩やかに連動 (来た人が工程をなぞれる)。
+		// モバイル・タッチ・reduced-motion では静止したグラデーション。
+		const axis: Axis = { split: 0.5, span: 0, uiSpan: 0.9, dir: [1, 0] };
+		const fixedAxis = small || coarse || prefersReduced;
+		let lastMaskSplit = -1,
+			lastMaskSpan = -1;
+		// SVG の線の塗り (画面座標のグラデーション)。stop は描画後に 1 度だけ集める
+		const setGradient = (
+			id: string,
+			ramp: readonly [number, number],
+			span: number,
+			root: SVGSVGElement | undefined
+		) => {
+			const g = root?.querySelector<SVGLinearGradientElement>(`#${id}`);
+			if (!g) return;
+			const l = gradientLine(axis, W, H);
+			g.setAttribute('x1', l.x1.toFixed(1));
+			g.setAttribute('y1', l.y1.toFixed(1));
+			g.setAttribute('x2', l.x2.toFixed(1));
+			g.setAttribute('y2', l.y2.toFixed(1));
+			const st = gradientStops(axis, ramp, span);
+			g.querySelectorAll('stop').forEach((el, k) => {
+				el.setAttribute('offset', String(Math.min(1, Math.max(0, st[k].offset))));
+				el.setAttribute('stop-opacity', st[k].alpha.toFixed(3));
+			});
+		};
+		const updateMasks = () => {
+			// グラデーションの書き換えは SVG の再ペイントになるので、軸が画面の 1% 動くまでは
+			// 書き換えない (UI の薄れは数百 px にわたるので、この程度の遅れは見えない)。
+			if (Math.abs(axis.split - lastMaskSplit) < 0.01 && Math.abs(axis.span - lastMaskSpan) < 0.01)
+				return;
+			lastMaskSplit = axis.split;
+			lastMaskSpan = axis.span;
+			setGradient('bh05-ui', CURVES.uiOut, axis.uiSpan, svgEl);
+			setGradient('bh05-draft', CURVES.draftOut, axis.span, svgEl);
+		};
+
 		// ── サイズ ──
 		let W = 0,
 			H = 0;
@@ -378,6 +463,12 @@
 			camera.fov = W < 720 ? 44 : 32;
 			camera.updateProjectionMatrix();
 			svgEl?.setAttribute('viewBox', `0 0 ${W} ${H}`);
+			renderer.getDrawingBufferSize(proc.uPRes.value);
+			uDpr.value = renderer.getPixelRatio();
+			// 工程の軸: 横長は左 → 右。縦長は (カメラのロールで惑星が左下 → 右上に並ぶので) 左下 → 右上
+			axis.dir = W < H ? [1, -1] : [1, 0];
+			proc.uPDir.value.set(axis.dir[0], axis.dir[1]);
+			lastMaskSplit = -1;
 		};
 		resize();
 
@@ -473,12 +564,10 @@
 				cube.rotation.x = Math.sin(time * 0.07) * 0.22;
 			}
 
-			// 設計図 → 実物
-			if (fadeT >= 0 && fadeT < 1) {
-				fadeT = snapAll ? 1 : Math.min(1, fadeT + dt / 0.7);
-				blueprintMat.opacity = 0.75 * (1 - fadeT);
-				if (fadeT >= 1) for (const b of blueprints) b.visible = false;
-			}
+			// 工程: 読み込み後、全体が製図から 1.4 秒で組み上がる (時間で動くのはここだけ)。
+			// その後は空間のグラデーション。境目はポインタに緩やかに連動する。
+			if (builtT >= 0 && builtT < 1) builtT = snapAll ? 1 : Math.min(1, builtT + dt / 1.4);
+			proc.uPBuilt.value = builtT < 0 ? 0 : easeInOut(builtT);
 
 			// カメラ — 焦点の惑星の方位を追う (最短の向きで滑らかに)
 			const fp = planets[focusIndex];
@@ -518,6 +607,28 @@
 			camera.updateMatrixWorld();
 
 			canvas.style.opacity = String(0.45 + 0.55 * (1 - appE));
+			// 工程の軸を「!?」立方体に合わせる: 中央 (p = 0.5) を立方体の中心に置き、
+			// 立方体の幅で p が約 0.27 → 0.73 進むように伸縮する。主役の立体一つの中に、
+			// 製図から完成までが全部入る。左の惑星は製図、右の惑星は完成品として読める。
+			// (着陸中はカメラが寄るので、軸は直前の値のまま止める)
+			if (!approach.active) {
+				const cc = projectPx(ORIGIN);
+				tmp2.setFromMatrixColumn(camera.matrixWorld, 1).multiplyScalar(CUBE * 0.62);
+				const ce = projectPx(tmp2);
+				const cr = Math.hypot(ce.x - cc.x, ce.y - cc.y);
+				const [adx, ady] = axis.dir;
+				const halfT =
+					(cr * 0.85 * (Math.abs(adx) / W + Math.abs(ady) / H)) / (Math.abs(adx) + Math.abs(ady));
+				const spanT = Math.min(0.9, Math.max(0.12, (halfT * 2) / 0.46));
+				// デスクトップはポインタで境目がゆっくり動く (立方体の幅の ±1/3 程度)
+				const splitT = axisT(axis, cc.x, cc.y, W, H) + (fixedAxis ? 0 : mx * spanT * 0.35);
+				const k = axis.span === 0 ? 1 : ease(1.6, dt);
+				axis.split += (splitT - axis.split) * k;
+				axis.span += (spanT - axis.span) * k;
+				proc.uPSplit.value = axis.split;
+				proc.uPSpan.value = axis.span;
+				updateMasks();
+			}
 			renderer.render(scene, camera);
 
 			// ── DOM オーバーレイ ──
@@ -650,6 +761,16 @@
 			}
 
 			svgEl.style.opacity = showUi ? '1' : '0';
+			// 製図の中心線 (一点鎖線の十字): 立方体と各惑星。製図側でだけ見える (マスク)
+			{
+				let d = '';
+				const mark = (x: number, y: number, L: number) => {
+					d += `M${(x - L).toFixed(1)},${y.toFixed(1)}H${(x + L).toFixed(1)}M${x.toFixed(1)},${(y - L).toFixed(1)}V${(y + L).toFixed(1)}`;
+				};
+				mark(cubeC.x, cubeC.y, cubeR * 1.3);
+				for (const p of proj) if (!p.hidden && !p.occluded) mark(p.x, p.y, p.rpx * 1.35 + 6);
+				centerMarks.setAttribute('d', d);
+			}
 
 			// レティクル (sakura の一点)
 			if (reticleEl) {
@@ -729,7 +850,11 @@
 					}
 				}
 				dimSolid.parentElement!.style.opacity = dimLen > 70 ? '1' : '0';
-				dimText.style.opacity = dimOk ? '1' : '0';
+				// 寸法値は変形 (回転) がかかるので、工程の薄れは要素の不透明度で
+				const mid = { x: (h.x + b.x) / 2, y: (h.y + b.y) / 2 };
+				dimText.style.opacity = dimOk
+					? fadeAt(axis, CURVES.uiOut, mid.x, mid.y, W, H, axis.uiSpan).toFixed(3)
+					: '0';
 
 				// 近点 q / 遠点 Q
 				const { q, Q } = apsePts[focusIndex];
@@ -743,7 +868,9 @@
 					const chars = (t.textContent ?? '').length;
 					const bx = textBox(s.x + 8, s.y - 6, chars, 9, 'start');
 					const ok = !s.behind && inView(bx) && !hitAny(bx, blocked);
-					g.style.opacity = ok ? '1' : '0';
+					g.style.opacity = ok
+						? fadeAt(axis, CURVES.uiOut, s.x, s.y, W, H, axis.uiSpan).toFixed(3)
+						: '0';
 					if (ok) blocked.push(bx);
 				};
 				place(apsQ, apsQText, q);
@@ -775,7 +902,15 @@
 					v: fx(s.v),
 					x: sg(s.x),
 					y: sg(s.y),
-					z: sg(s.z)
+					z: sg(s.z),
+					...(() => {
+						const pv = Math.min(
+							processAt(axis, fpPx.x, fpPx.y, W, H),
+							builtT < 0 ? 0 : proc.uPBuilt.value
+						);
+						const st = stageOf(pv);
+						return { stage: `${st.n} ${st.name}`, p: fx(pv, 2) };
+					})()
 				};
 				const vfov = camera.fov;
 				cam = {
@@ -1001,6 +1136,9 @@
 		};
 	});
 
+	// SVG のグラデーションの stop (process.ts の gradientStops と同じ 7 点)
+	const STOP_KEYS = [0, 1, 2, 3, 4, 5, 6];
+
 	let selectHandler: (i: number) => void = () => {};
 	let focusBtnHandler: (i: number) => void = () => {};
 </script>
@@ -1016,10 +1154,22 @@
 	<canvas bind:this={canvas} class="absolute inset-0" aria-hidden="true"></canvas>
 
 	<!-- 図面のレイヤー: 寸法線 r / 近点 q・遠点 Q / 縮尺。インクの細線とモノスペース -->
+	<!-- 図面のレイヤー (1 枚): 中心線・寸法線 r / 近点 q・遠点 Q。インクの細線とモノスペース。
+	     工程の薄れは画面座標のグラデーション (線) と要素の不透明度 (文字) で付ける -->
 	<svg bind:this={svgEl} class="drafting absolute inset-0 z-[6] h-full w-full" aria-hidden="true">
+		<defs>
+			<linearGradient id="bh05-ui" gradientUnits="userSpaceOnUse">
+				{#each STOP_KEYS as k (k)}<stop stop-color="#111014" />{/each}
+			</linearGradient>
+			<linearGradient id="bh05-draft" gradientUnits="userSpaceOnUse">
+				{#each STOP_KEYS as k (k)}<stop stop-color="#111014" />{/each}
+			</linearGradient>
+		</defs>
+		<!-- 製図の中心線 (一点鎖線の十字)。製図側でだけ見える -->
+		<path bind:this={centerMarks} class="center-ln" />
 		<g class="dim">
-			<path bind:this={dimSolid} class="ln" />
-			<path bind:this={dimHidden} class="ln hidden-ln" />
+			<path bind:this={dimSolid} class="ln ui-ln" />
+			<path bind:this={dimHidden} class="ln hidden-ln ui-ln" />
 			<text bind:this={dimText} class="mono" text-anchor="middle" dy="-2">r</text>
 		</g>
 		<g bind:this={apsQ}>
@@ -1083,6 +1233,8 @@
 				<i>x</i><b>{ro.x}</b><i>y</i><b>{ro.y}</b><i>z</i><b>{ro.z}</b>
 			</p>
 		</div>
+		<!-- 焦点の惑星が今いる工程 (画面上の位置の工程値 p) -->
+		<p class="ro-stage">STAGE {ro.stage}<span class="ro-sep"></span><i>p</i> {ro.p}</p>
 	</div>
 
 	<!-- カメラ / 縮尺 -->
@@ -1160,6 +1312,33 @@
 		stroke: #fff;
 		stroke-width: 3px;
 		stroke-linejoin: round;
+	}
+	/* 工程で薄れる線: 画面座標のグラデーション (bh05-ui / bh05-draft) で塗る */
+	.drafting :global(.ui-ln) {
+		stroke: url(#bh05-ui);
+		stroke-opacity: 0.62;
+	}
+	.drafting :global(.ui-ln.hidden-ln) {
+		stroke: url(#bh05-ui);
+		stroke-opacity: 0.4;
+	}
+	.drafting :global(.center-ln) {
+		fill: none;
+		stroke: url(#bh05-draft);
+		stroke-opacity: 0.5;
+		stroke-width: 0.75px;
+		stroke-dasharray: 10 2.5 1.5 2.5;
+	}
+	.ro-stage {
+		margin-top: 4px;
+		padding-top: 3px;
+		border-top: 0.75px solid rgba(17, 16, 20, 0.18);
+		letter-spacing: 0.16em;
+		font-size: 8px;
+		color: rgba(17, 16, 20, 0.62);
+	}
+	.ro-stage i {
+		color: rgba(17, 16, 20, 0.5);
 	}
 	.drafting g {
 		transition: opacity 0.2s ease;

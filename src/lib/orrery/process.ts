@@ -1,0 +1,278 @@
+/**
+ * 工程グラデーション (BH05)。
+ *
+ * 一枚の絵の中で、製図 → ワイヤーフレーム → クレイ → 仕上げ途中 → 完成 の各工程を、
+ * 画面上の位置による連続したグラデーションとして同時に見せる。
+ *
+ * 画面の各点に工程値 p (0 = 製図、1 = 完成) を割り当てる。p は画面の軸 (横長は左 → 右、
+ * 縦長は左下 → 右上) に沿って線形に進む。各工程の「効き」は p の smoothstep 曲線 (CURVES) で決め、
+ * 同じ曲線を GLSL (立体・線・方眼の紙) と SVG のグラデーション (図面の UI) の両方に使う。
+ * だから 3D と図面の UI の境目がずれない。
+ */
+import * as THREE from 'three';
+
+/** smoothstep の区間 [a, b]。in = 0→1 で現れる、out = 1→0 で消える */
+type Ramp = readonly [number, number];
+
+export const CURVES = {
+	/** ① 製図の稜線: 最初から濃く、クレイが現れる手前で消える */
+	draftOut: [0.3, 0.5] as Ramp,
+	/** ② ワイヤーフレーム: 製図の後半で現れ、クレイの面に覆われながら消える */
+	wireIn: [0.16, 0.3] as Ramp,
+	wireOut: [0.44, 0.58] as Ramp,
+	/** ③ クレイの面: 網点のように粒で現れる (ディザ) */
+	surfIn: [0.36, 0.5] as Ramp,
+	/** ④→⑤ 仕上げ: クレイ → 金属・ガラス・印刷へ。途中は半分磨かれ、半分透ける */
+	finIn: [0.48, 0.72] as Ramp,
+	/** 図面の UI (寸法・中心線・グリッド): 製図側で濃く、完成側で消える */
+	uiOut: [0.56, 0.9] as Ramp
+} as const;
+
+/** 工程の名前 (読み出し用)。境目は曲線の中点にそろえる */
+export const STAGES = [
+	{ n: '01', name: 'DRAFT', until: 0.23 },
+	{ n: '02', name: 'WIREFRAME', until: 0.43 },
+	{ n: '03', name: 'CLAY', until: 0.55 },
+	{ n: '04', name: 'FINISHING', until: 0.72 },
+	{ n: '05', name: 'FINAL', until: Infinity }
+] as const;
+
+export const stageOf = (p: number) => STAGES.find((s) => p < s.until) ?? STAGES[4];
+
+const smooth = (r: Ramp, x: number) => {
+	const t = Math.min(1, Math.max(0, (x - r[0]) / (r[1] - r[0])));
+	return t * t * (3 - 2 * t);
+};
+
+export type Axis = {
+	split: number; // 工程の中央 (p = 0.5) が来る位置 (軸上 0..1)
+	span: number; // p が 0 → 1 に進む軸上の長さ (立体の工程)
+	uiSpan: number; // 図面の UI の工程の長さ (立体より緩やかに、画面の端まで薄れていく)
+	dir: [number, number]; // CSS の座標 (x 右、y 下)。(1,0) = 左→右、(1,-1) = 左下→右上
+};
+
+/** 軸上の位置 t (0..1、CSS の linear-gradient と同じ定義) */
+export function axisT(axis: Axis, x: number, y: number, W: number, H: number) {
+	const [dx, dy] = axis.dir;
+	return ((x / W - 0.5) * dx + (y / H - 0.5) * dy) / (Math.abs(dx) + Math.abs(dy)) + 0.5;
+}
+
+export function processAt(axis: Axis, x: number, y: number, W: number, H: number) {
+	const t = axisT(axis, x, y, W, H);
+	return Math.min(1, Math.max(0, 0.5 + (t - axis.split) / axis.span));
+}
+
+// ── シェーダ ──
+
+const f = (v: number) => v.toFixed(4);
+const ss = (r: Ramp, x: string) => `smoothstep(${f(r[0])}, ${f(r[1])}, ${x})`;
+
+export type ProcessUniforms = {
+	uPSplit: { value: number };
+	uPSpan: { value: number };
+	uPDir: { value: THREE.Vector2 };
+	uPRes: { value: THREE.Vector2 };
+	uPBuilt: { value: number };
+	uPUiSpan: { value: number };
+	uPClay: { value: THREE.Color };
+};
+
+export function createUniforms(): ProcessUniforms {
+	return {
+		uPSplit: { value: 0.5 },
+		uPSpan: { value: 0.3 },
+		uPDir: { value: new THREE.Vector2(1, 0) },
+		uPRes: { value: new THREE.Vector2(1, 1) },
+		uPBuilt: { value: 0 },
+		uPUiSpan: { value: 0.9 },
+		// クレイ = 無地の下地。柔らかい面の色 #F6F6F4 (ブランドの面の色) をマットに
+		uPClay: { value: new THREE.Color(0xf6f6f4) }
+	};
+}
+
+const COMMON = /* glsl */ `
+uniform float uPSplit;
+uniform float uPSpan;
+uniform vec2 uPDir;
+uniform vec2 uPRes;
+uniform float uPBuilt;
+uniform float uPUiSpan;
+uniform vec3 uPClay;
+// 軸上の位置 t。gl_FragCoord は左下原点なので、CSS (左上原点) にそろえてから軸へ射影する
+float procT() {
+	vec2 u = gl_FragCoord.xy / uPRes;
+	vec2 c = vec2(u.x, 1.0 - u.y) - 0.5;
+	return dot(c, uPDir) / (abs(uPDir.x) + abs(uPDir.y)) + 0.5;
+}
+// 工程値 p。読み込み直後は全体が製図から組み上がる (uPBuilt: 0 → 1)
+float procP() {
+	return min(clamp(0.5 + (procT() - uPSplit) / uPSpan, 0.0, 1.0), uPBuilt);
+}
+// 図面の UI 用の工程値 (同じ中心、より長い区間)
+float procPui() {
+	return min(clamp(0.5 + (procT() - uPSplit) / uPUiSpan, 0.0, 1.0), uPBuilt);
+}
+// 画面に固定した網点 (interleaved gradient noise)。面が粒で現れる
+float procDither() {
+	return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+}
+`;
+
+const LINE_CURVE = {
+	draft: `1.0 - ${ss(CURVES.draftOut, 'pP')}`,
+	wire: `${ss(CURVES.wireIn, 'pP')} * (1.0 - ${ss(CURVES.wireOut, 'pP')})`,
+	ui: `1.0 - ${ss(CURVES.uiOut, 'pU')}`,
+	// 軌道は情報なので消し切らない (完成側で 45% まで)
+	orbit: `mix(1.0, 0.45, ${ss(CURVES.uiOut, 'pU')})`
+} as const;
+export type LineKind = keyof typeof LINE_CURVE;
+
+const share = (shader: THREE.WebGLProgramParametersWithUniforms, u: ProcessUniforms) => {
+	Object.assign(shader.uniforms, u);
+	shader.fragmentShader = shader.fragmentShader.replace(
+		'#include <clipping_planes_pars_fragment>',
+		'#include <clipping_planes_pars_fragment>\n' + COMMON
+	);
+};
+
+/** 線 (LineBasic / LineDashed) — 工程に応じて濃さだけ変える */
+export function patchLine(mat: THREE.LineBasicMaterial, kind: LineKind, u: ProcessUniforms) {
+	mat.onBeforeCompile = (shader) => {
+		share(shader, u);
+		shader.fragmentShader = shader.fragmentShader.replace(
+			'#include <opaque_fragment>',
+			`{ float pP = procP(); float pU = procPui(); diffuseColor.a *= ${LINE_CURVE[kind]}; }\n#include <opaque_fragment>`
+		);
+	};
+	mat.customProgramCacheKey = () => `bh05-line-${kind}`;
+	return mat;
+}
+
+/**
+ * 面 (MeshStandard / MeshPhysical) — クレイ → 仕上げ。
+ * - 面の有無: 網点のディザで discard (透明の並べ替えが要らず、深度も正しい)
+ * - 仕上げ fin: 色 (クレイ → 素材・印刷)、金属度 (0 → 素材)、粗さ (0.9 → 素材 = 磨かれていく)、
+ *   法線 (平ら → ヘアライン)、ガラスの透過 (0 → 素材 = 半分透ける)、クリアコート
+ */
+export function patchSurface(mat: THREE.MeshStandardMaterial, u: ProcessUniforms) {
+	mat.onBeforeCompile = (shader) => {
+		share(shader, u);
+		let fs = shader.fragmentShader;
+		fs = fs.replace(
+			'#include <alphahash_fragment>',
+			`#include <alphahash_fragment>
+			float pP = procP();
+			if (${ss(CURVES.surfIn, 'pP')} < procDither() + 1e-4) discard;
+			float pFin = ${ss(CURVES.finIn, 'pP')};
+			diffuseColor.rgb = mix(uPClay, diffuseColor.rgb, pFin);
+			diffuseColor.a = mix(1.0, diffuseColor.a, pFin);`
+		);
+		fs = fs.replace(
+			'#include <metalnessmap_fragment>',
+			`#include <metalnessmap_fragment>
+			metalnessFactor *= pFin;
+			roughnessFactor = mix(0.9, roughnessFactor, pFin);`
+		);
+		fs = fs.replace(
+			'#include <normal_fragment_maps>',
+			`#include <normal_fragment_maps>
+			normal = normalize(mix(nonPerturbedNormal, normal, pFin));`
+		);
+		fs = fs.replace(
+			'#include <lights_physical_fragment>',
+			`#include <lights_physical_fragment>
+			#ifdef USE_CLEARCOAT
+				material.clearcoat *= pFin;
+			#endif`
+		);
+		fs = fs.replace(
+			'#include <transmission_fragment>',
+			THREE.ShaderChunk.transmission_fragment.replace(
+				'material.transmission = transmission;',
+				'material.transmission = transmission * pFin;'
+			)
+		);
+		shader.fragmentShader = fs;
+	};
+	mat.customProgramCacheKey = () => 'bh05-surface';
+	return mat;
+}
+
+// ── SVG の塗り (マスクの代わり) ──
+// CSS のマスクは中身が毎フレーム変わる SVG に掛けると、毎フレーム再ラスタライズになる
+// (BH05 の計測で p95 が 4.2 → 5.6 ms)。線は画面座標の linearGradient で塗り、
+// 変形のかかった文字は要素ごとの不透明度で薄めて、同じ曲線を再現する。
+
+/** 軸の t を SVG の linearGradient (userSpaceOnUse) の端点に直す */
+export function gradientLine(axis: Axis, W: number, H: number) {
+	const [dx, dy] = axis.dir;
+	const n = Math.abs(dx) + Math.abs(dy);
+	const a = dx / (W * n),
+		b = dy / (H * n);
+	const l2 = a * a + b * b;
+	const gx = a / l2,
+		gy = b / l2;
+	return { x1: W / 2 - gx / 2, y1: H / 2 - gy / 2, x2: W / 2 + gx / 2, y2: H / 2 + gy / 2 };
+}
+
+/** 消えていく曲線を 7 点の stop に (offset は t、alpha は 0..1) */
+export function gradientStops(axis: Axis, ramp: Ramp, span = axis.span) {
+	const out: { offset: number; alpha: number }[] = [];
+	const N = 7;
+	for (let k = 0; k < N; k++) {
+		const p = ramp[0] + ((ramp[1] - ramp[0]) * k) / (N - 1);
+		out.push({ offset: axis.split + (p - 0.5) * span, alpha: 1 - smooth(ramp, p) });
+	}
+	return out;
+}
+
+/** 画面上の点での「消えていく曲線」の値 */
+export function fadeAt(
+	axis: Axis,
+	ramp: Ramp,
+	x: number,
+	y: number,
+	W: number,
+	H: number,
+	span = axis.span
+) {
+	const t = axisT(axis, x, y, W, H);
+	return 1 - smooth(ramp, Math.min(1, Math.max(0, 0.5 + (t - axis.split) / span)));
+}
+
+/**
+ * 製図の紙 (方眼) — 画面いっぱいの板を 1 枚、キャンバスの中で描く。
+ * DOM にマスク付きで重ねると毎フレーム合成し直しになるので、シェーダで描く (draw call 1 つ)。
+ * 4 mm 相当 (24 px) の細線 + 20 mm 相当 (120 px) の線。製図の曲線で、完成側では消える。
+ */
+export function createPaper(u: ProcessUniforms, dpr: { value: number }) {
+	const mat = new THREE.ShaderMaterial({
+		uniforms: { ...u, uDpr: dpr, uInk: { value: new THREE.Color(0x111014) } },
+		vertexShader: /* glsl */ `
+			void main() { gl_Position = vec4(position.xy, 0.9999, 1.0); }`,
+		fragmentShader: /* glsl */ `
+			${COMMON}
+			uniform float uDpr;
+			uniform vec3 uInk;
+			float gridLine(vec2 px, float step, float w) {
+				vec2 d = abs(fract(px / step + 0.5) - 0.5) * step;
+				float m = min(d.x, d.y);
+				return 1.0 - smoothstep(w * 0.5, w * 0.5 + 0.75, m);
+			}
+			void main() {
+				vec2 px = (gl_FragCoord.xy - uPRes * 0.5) / uDpr;
+				float a = max(gridLine(px, 24.0, 0.5) * 0.022, gridLine(px, 120.0, 0.75) * 0.045);
+				a *= 1.0 - ${ss(CURVES.draftOut, 'procP()')};
+				gl_FragColor = vec4(uInk, a);
+				#include <colorspace_fragment>
+			}`,
+		// 奥 (z = 0.9999) に置いて深度テストする: 立体の面の後ろに隠れ、線より先に描かれる
+		transparent: true,
+		depthTest: true,
+		depthWrite: false
+	});
+	const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
+	mesh.frustumCulled = false;
+	mesh.renderOrder = -10;
+	return mesh;
+}
