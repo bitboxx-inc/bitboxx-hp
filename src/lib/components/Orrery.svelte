@@ -604,6 +604,9 @@
 		let snapAll = false;
 		const ease = (k: number, dt: number) => (snapAll ? 1 : Math.min(1, dt * k));
 		let simT = tune.t0 ?? 0;
+		// 焦点の惑星の方位の角速度 (rad/s)。カメラは追従の遅れ (ω / 2.6) だけ後ろにいるので、正面はその分を足して決める
+		let focusOmega = 0;
+		const prevAz: number[] = [];
 		// 検証用: 惑星ごとの工程の状態 (__orreryTune があるときだけ)
 		const dbg = (window as unknown as { __orreryInfo?: Record<string, unknown> }).__orreryInfo;
 		if (dbg)
@@ -621,7 +624,7 @@
 
 			// 惑星: ケプラー運動
 			// 正面の方位 = カメラが向いている焦点の位置 (視差とドラッグの分は除く)
-			const frontAz = camAz - AZ_OFFSET - dragOffset - mx * 0.1;
+			const frontAz = camAz + focusOmega / 2.6 - AZ_OFFSET - dragOffset - mx * 0.1;
 			proc.uPFrontAz.value = frontAz;
 			for (let i = 0; i < planets.length; i++) {
 				const pl = planets[i];
@@ -642,7 +645,11 @@
 				(pl.orbit.material as THREE.LineBasicMaterial).opacity = 0.16 + 0.4 * pl.fs;
 
 				// 軌道の工程: 正面 (焦点の位置) からの方位の差で決まる。到着で完成へスナップ
-				pl.delta = Math.abs(norm(Math.atan2(s.z, s.x) - frontAz));
+				const az = Math.atan2(s.z, s.x);
+				if (i === focusIndex && dt > 0 && prevAz[i] !== undefined)
+					focusOmega += (norm(az - prevAz[i]) / dt - focusOmega) * ease(4, dt);
+				prevAz[i] = az;
+				pl.delta = Math.abs(norm(az - frontAz));
 				const pre = frontProcess(pl.delta);
 				const ready = prefersReduced || builtT >= 1;
 				if (!pl.done && ready && pl.delta < FRONT.snap) {
