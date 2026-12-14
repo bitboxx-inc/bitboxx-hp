@@ -15,7 +15,7 @@
 set -euo pipefail
 
 # ---- per-project settings -------------------------------------------------
-PROJECT_NAME="bitboxx-hp-8ze"
+PROJECT_NAME="bitboxx-hp"
 OUTPUT_DIR="build"
 ENTRY_FILE="index.html"   # file that must exist in OUTPUT_DIR after the build
 PRODUCTION_BRANCH="main"
