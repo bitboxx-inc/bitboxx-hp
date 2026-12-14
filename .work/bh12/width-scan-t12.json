@@ -1,0 +1,699 @@
+{
+ "overlaps": 0,
+ "overflows": 0,
+ "planetOverlaps": 8,
+ "minGap": -15.00592611274314,
+ "results": [
+  {
+   "size": "320x640",
+   "focus": 0,
+   "ov": [],
+   "of": [],
+   "n": 11,
+   "planetOv": [],
+   "minPlanetGap": 48.523401231029496
+  },
+  {
+   "size": "320x640",
+   "focus": 1,
+   "ov": [],
+   "of": [],
+   "n": 13,
+   "planetOv": [],
+   "minPlanetGap": 74.81645350231432
+  },
+  {
+   "size": "320x640",
+   "focus": 2,
+   "ov": [],
+   "of": [],
+   "n": 10,
+   "planetOv": [],
+   "minPlanetGap": 3.9155466581934206
+  },
+  {
+   "size": "320x640",
+   "focus": 3,
+   "ov": [],
+   "of": [],
+   "n": 13,
+   "planetOv": [],
+   "minPlanetGap": 19.018065827160534
+  },
+  {
+   "size": "320x640",
+   "focus": 4,
+   "ov": [],
+   "of": [],
+   "n": 12,
+   "planetOv": [],
+   "minPlanetGap": 52.4686695753348
+  },
+  {
+   "size": "360x740",
+   "focus": 0,
+   "ov": [],
+   "of": [],
+   "n": 13,
+   "planetOv": [],
+   "minPlanetGap": 56.22429491384018
+  },
+  {
+   "size": "360x740",
+   "focus": 1,
+   "ov": [],
+   "of": [],
+   "n": 14,
+   "planetOv": [],
+   "minPlanetGap": 86.50804703719172
+  },
+  {
+   "size": "360x740",
+   "focus": 2,
+   "ov": [],
+   "of": [],
+   "n": 10,
+   "planetOv": [],
+   "minPlanetGap": 4.727989354089246
+  },
+  {
+   "size": "360x740",
+   "focus": 3,
+   "ov": [],
+   "of": [],
+   "n": 13,
+   "planetOv": [],
+   "minPlanetGap": 21.74132734811809
+  },
+  {
+   "size": "360x740",
+   "focus": 4,
+   "ov": [],
+   "of": [],
+   "n": 12,
+   "planetOv": [],
+   "minPlanetGap": 60.922575515522524
+  },
+  {
+   "size": "375x667",
+   "focus": 0,
+   "ov": [],
+   "of": [],
+   "n": 11,
+   "planetOv": [],
+   "minPlanetGap": 50.195682017838465
+  },
+  {
+   "size": "375x667",
+   "focus": 1,
+   "ov": [],
+   "of": [],
+   "n": 14,
+   "planetOv": [],
+   "minPlanetGap": 77.95409642627844
+  },
+  {
+   "size": "375x667",
+   "focus": 2,
+   "ov": [],
+   "of": [],
+   "n": 11,
+   "planetOv": [],
+   "minPlanetGap": 3.460290258100443
+  },
+  {
+   "size": "375x667",
+   "focus": 3,
+   "ov": [],
+   "of": [],
+   "n": 13,
+   "planetOv": [],
+   "minPlanetGap": 20.6049911939755
+  },
+  {
+   "size": "375x667",
+   "focus": 4,
+   "ov": [],
+   "of": [],
+   "n": 13,
+   "planetOv": [],
+   "minPlanetGap": 53.926629088861304
+  },
+  {
+   "size": "390x844",
+   "focus": 0,
+   "ov": [],
+   "of": [],
+   "n": 13,
+   "planetOv": [],
+   "minPlanetGap": 64.46001613277858
+  },
+  {
+   "size": "390x844",
+   "focus": 1,
+   "ov": [],
+   "of": [],
+   "n": 14,
+   "planetOv": [],
+   "minPlanetGap": 98.66250100576553
+  },
+  {
+   "size": "390x844",
+   "focus": 2,
+   "ov": [],
+   "of": [],
+   "n": 10,
+   "planetOv": [],
+   "minPlanetGap": 5.867766032651126
+  },
+  {
+   "size": "390x844",
+   "focus": 3,
+   "ov": [],
+   "of": [],
+   "n": 15,
+   "planetOv": [],
+   "minPlanetGap": 24.216733442502687
+  },
+  {
+   "size": "390x844",
+   "focus": 4,
+   "ov": [],
+   "of": [],
+   "n": 13,
+   "planetOv": [],
+   "minPlanetGap": 70.08534366760011
+  },
+  {
+   "size": "414x896",
+   "focus": 0,
+   "ov": [],
+   "of": [],
+   "n": 13,
+   "planetOv": [],
+   "minPlanetGap": 68.60611565846386
+  },
+  {
+   "size": "414x896",
+   "focus": 1,
+   "ov": [],
+   "of": [],
+   "n": 14,
+   "planetOv": [],
+   "minPlanetGap": 104.74121804863248
+  },
+  {
+   "size": "414x896",
+   "focus": 2,
+   "ov": [],
+   "of": [],
+   "n": 11,
+   "planetOv": [],
+   "minPlanetGap": 6.225813931631059
+  },
+  {
+   "size": "414x896",
+   "focus": 3,
+   "ov": [],
+   "of": [],
+   "n": 15,
+   "planetOv": [],
+   "minPlanetGap": 25.70787667838877
+  },
+  {
+   "size": "414x896",
+   "focus": 4,
+   "ov": [],
+   "of": [],
+   "n": 13,
+   "planetOv": [],
+   "minPlanetGap": 74.40431846706147
+  },
+  {
+   "size": "480x900",
+   "focus": 0,
+   "ov": [],
+   "of": [],
+   "n": 13,
+   "planetOv": [],
+   "minPlanetGap": 67.91395200760485
+  },
+  {
+   "size": "480x900",
+   "focus": 1,
+   "ov": [],
+   "of": [],
+   "n": 14,
+   "planetOv": [],
+   "minPlanetGap": 105.19910598995529
+  },
+  {
+   "size": "480x900",
+   "focus": 2,
+   "ov": [],
+   "of": [],
+   "n": 13,
+   "planetOv": [],
+   "minPlanetGap": 4.999696649368502
+  },
+  {
+   "size": "480x900",
+   "focus": 3,
+   "ov": [],
+   "of": [],
+   "n": 15,
+   "planetOv": [],
+   "minPlanetGap": 27.375321316606943
+  },
+  {
+   "size": "480x900",
+   "focus": 4,
+   "ov": [],
+   "of": [],
+   "n": 15,
+   "planetOv": [],
+   "minPlanetGap": 73.16923403683775
+  },
+  {
+   "size": "600x960",
+   "focus": 0,
+   "ov": [],
+   "of": [],
+   "n": 15,
+   "planetOv": [],
+   "minPlanetGap": 71.53429290767134
+  },
+  {
+   "size": "600x960",
+   "focus": 1,
+   "ov": [],
+   "of": [],
+   "n": 14,
+   "planetOv": [],
+   "minPlanetGap": 115.69412848544528
+  },
+  {
+   "size": "600x960",
+   "focus": 2,
+   "ov": [],
+   "of": [],
+   "n": 13,
+   "planetOv": [],
+   "minPlanetGap": 2.5906786124173493
+  },
+  {
+   "size": "600x960",
+   "focus": 3,
+   "ov": [],
+   "of": [],
+   "n": 16,
+   "planetOv": [],
+   "minPlanetGap": 31.15545487324765
+  },
+  {
+   "size": "600x960",
+   "focus": 4,
+   "ov": [],
+   "of": [],
+   "n": 13,
+   "planetOv": [],
+   "minPlanetGap": 76.2913820077402
+  },
+  {
+   "size": "768x1024",
+   "focus": 0,
+   "ov": [],
+   "of": [],
+   "n": 16,
+   "planetOv": [],
+   "minPlanetGap": 106.15252661210937
+  },
+  {
+   "size": "768x1024",
+   "focus": 1,
+   "ov": [],
+   "of": [],
+   "n": 15,
+   "planetOv": [],
+   "minPlanetGap": 180.3630580103174
+  },
+  {
+   "size": "768x1024",
+   "focus": 2,
+   "ov": [],
+   "of": [],
+   "n": 16,
+   "planetOv": [
+    "planet0 × planet4 (-5.5px)"
+   ],
+   "minPlanetGap": -5.479954034854131
+  },
+  {
+   "size": "768x1024",
+   "focus": 3,
+   "ov": [],
+   "of": [],
+   "n": 17,
+   "planetOv": [],
+   "minPlanetGap": 51.6470544856916
+  },
+  {
+   "size": "768x1024",
+   "focus": 4,
+   "ov": [],
+   "of": [],
+   "n": 14,
+   "planetOv": [],
+   "minPlanetGap": 110.83083669145503
+  },
+  {
+   "size": "820x1180",
+   "focus": 0,
+   "ov": [],
+   "of": [],
+   "n": 16,
+   "planetOv": [],
+   "minPlanetGap": 122.79071495803785
+  },
+  {
+   "size": "820x1180",
+   "focus": 1,
+   "ov": [],
+   "of": [],
+   "n": 15,
+   "planetOv": [],
+   "minPlanetGap": 204.26055368493599
+  },
+  {
+   "size": "820x1180",
+   "focus": 2,
+   "ov": [],
+   "of": [],
+   "n": 14,
+   "planetOv": [
+    "planet0 × planet4 (-1.5px)"
+   ],
+   "minPlanetGap": -1.4771990180675516
+  },
+  {
+   "size": "820x1180",
+   "focus": 3,
+   "ov": [],
+   "of": [],
+   "n": 16,
+   "planetOv": [],
+   "minPlanetGap": 57.14243695090315
+  },
+  {
+   "size": "820x1180",
+   "focus": 4,
+   "ov": [],
+   "of": [],
+   "n": 14,
+   "planetOv": [],
+   "minPlanetGap": 129.52324871432728
+  },
+  {
+   "size": "1024x768",
+   "focus": 0,
+   "ov": [],
+   "of": [],
+   "n": 16,
+   "planetOv": [],
+   "minPlanetGap": 79.86012452842522
+  },
+  {
+   "size": "1024x768",
+   "focus": 1,
+   "ov": [],
+   "of": [],
+   "n": 17,
+   "planetOv": [],
+   "minPlanetGap": 140.83860605046962
+  },
+  {
+   "size": "1024x768",
+   "focus": 2,
+   "ov": [],
+   "of": [],
+   "n": 16,
+   "planetOv": [
+    "planet0 × planet4 (-15.0px)"
+   ],
+   "minPlanetGap": -15.00592611274314
+  },
+  {
+   "size": "1024x768",
+   "focus": 3,
+   "ov": [],
+   "of": [],
+   "n": 18,
+   "planetOv": [],
+   "minPlanetGap": 38.02731953875478
+  },
+  {
+   "size": "1024x768",
+   "focus": 4,
+   "ov": [],
+   "of": [],
+   "n": 17,
+   "planetOv": [],
+   "minPlanetGap": 81.96522230512753
+  },
+  {
+   "size": "1280x800",
+   "focus": 0,
+   "ov": [],
+   "of": [],
+   "n": 18,
+   "planetOv": [],
+   "minPlanetGap": 83.05790618837943
+  },
+  {
+   "size": "1280x800",
+   "focus": 1,
+   "ov": [],
+   "of": [],
+   "n": 19,
+   "planetOv": [],
+   "minPlanetGap": 138.33074754203017
+  },
+  {
+   "size": "1280x800",
+   "focus": 2,
+   "ov": [],
+   "of": [],
+   "n": 16,
+   "planetOv": [
+    "planet0 × planet4 (-9.9px)"
+   ],
+   "minPlanetGap": -9.87686302799171
+  },
+  {
+   "size": "1280x800",
+   "focus": 3,
+   "ov": [],
+   "of": [],
+   "n": 16,
+   "planetOv": [],
+   "minPlanetGap": 32.871042394821146
+  },
+  {
+   "size": "1280x800",
+   "focus": 4,
+   "ov": [],
+   "of": [],
+   "n": 17,
+   "planetOv": [],
+   "minPlanetGap": 90.32956659087654
+  },
+  {
+   "size": "1440x900",
+   "focus": 0,
+   "ov": [],
+   "of": [],
+   "n": 18,
+   "planetOv": [],
+   "minPlanetGap": 93.44946919548909
+  },
+  {
+   "size": "1440x900",
+   "focus": 1,
+   "ov": [],
+   "of": [],
+   "n": 19,
+   "planetOv": [],
+   "minPlanetGap": 155.6350579557257
+  },
+  {
+   "size": "1440x900",
+   "focus": 2,
+   "ov": [],
+   "of": [],
+   "n": 16,
+   "planetOv": [
+    "planet0 × planet4 (-11.1px)"
+   ],
+   "minPlanetGap": -11.11147087386594
+  },
+  {
+   "size": "1440x900",
+   "focus": 3,
+   "ov": [],
+   "of": [],
+   "n": 16,
+   "planetOv": [],
+   "minPlanetGap": 36.985926588861204
+  },
+  {
+   "size": "1440x900",
+   "focus": 4,
+   "ov": [],
+   "of": [],
+   "n": 17,
+   "planetOv": [],
+   "minPlanetGap": 101.63032778371752
+  },
+  {
+   "size": "1680x1050",
+   "focus": 0,
+   "ov": [],
+   "of": [],
+   "n": 18,
+   "planetOv": [],
+   "minPlanetGap": 109.02419487007109
+  },
+  {
+   "size": "1680x1050",
+   "focus": 1,
+   "ov": [],
+   "of": [],
+   "n": 19,
+   "planetOv": [],
+   "minPlanetGap": 181.5590338085849
+  },
+  {
+   "size": "1680x1050",
+   "focus": 2,
+   "ov": [],
+   "of": [],
+   "n": 16,
+   "planetOv": [
+    "planet0 × planet4 (-13.0px)"
+   ],
+   "minPlanetGap": -12.963382707677013
+  },
+  {
+   "size": "1680x1050",
+   "focus": 3,
+   "ov": [],
+   "of": [],
+   "n": 18,
+   "planetOv": [],
+   "minPlanetGap": 43.14328701410557
+  },
+  {
+   "size": "1680x1050",
+   "focus": 4,
+   "ov": [],
+   "of": [],
+   "n": 17,
+   "planetOv": [],
+   "minPlanetGap": 118.56864583092576
+  },
+  {
+   "size": "1920x1080",
+   "focus": 0,
+   "ov": [],
+   "of": [],
+   "n": 18,
+   "planetOv": [],
+   "minPlanetGap": 113.74933437484754
+  },
+  {
+   "size": "1920x1080",
+   "focus": 1,
+   "ov": [],
+   "of": [],
+   "n": 19,
+   "planetOv": [],
+   "minPlanetGap": 180.9901959081471
+  },
+  {
+   "size": "1920x1080",
+   "focus": 2,
+   "ov": [],
+   "of": [],
+   "n": 16,
+   "planetOv": [
+    "planet0 × planet4 (-8.1px)"
+   ],
+   "minPlanetGap": -8.116731811548647
+  },
+  {
+   "size": "1920x1080",
+   "focus": 3,
+   "ov": [],
+   "of": [],
+   "n": 18,
+   "planetOv": [],
+   "minPlanetGap": 38.679152321051845
+  },
+  {
+   "size": "1920x1080",
+   "focus": 4,
+   "ov": [],
+   "of": [],
+   "n": 17,
+   "planetOv": [],
+   "minPlanetGap": 127.95217976119068
+  },
+  {
+   "size": "2560x1440",
+   "focus": 0,
+   "ov": [],
+   "of": [],
+   "n": 18,
+   "planetOv": [],
+   "minPlanetGap": 152.0215678194279
+  },
+  {
+   "size": "2560x1440",
+   "focus": 1,
+   "ov": [],
+   "of": [],
+   "n": 19,
+   "planetOv": [],
+   "minPlanetGap": 241.31950675320047
+  },
+  {
+   "size": "2560x1440",
+   "focus": 2,
+   "ov": [],
+   "of": [],
+   "n": 16,
+   "planetOv": [
+    "planet0 × planet4 (-10.8px)"
+   ],
+   "minPlanetGap": -10.82219217247571
+  },
+  {
+   "size": "2560x1440",
+   "focus": 3,
+   "ov": [],
+   "of": [],
+   "n": 18,
+   "planetOv": [],
+   "minPlanetGap": 51.57226272758302
+  },
+  {
+   "size": "2560x1440",
+   "focus": 4,
+   "ov": [],
+   "of": [],
+   "n": 17,
+   "planetOv": [],
+   "minPlanetGap": 170.60290618738298
+  }
+ ]
+}
