@@ -51,7 +51,8 @@
 		createUniforms,
 		createPaper,
 		createObjUniforms,
-		frontProcess,
+		splitProcess,
+		SPLIT_DIR,
 		FRONT,
 		orbitAttributes,
 		patchOrbit,
@@ -59,7 +60,6 @@
 		type ObjUniforms,
 		patchLine,
 		patchSurface,
-		axisT,
 		axisHalf,
 		GAZE_DIR,
 		gazeAngle,
@@ -277,7 +277,7 @@
 			state: ReturnType<typeof orbitAt>;
 			// 軌道の工程 (BH06)
 			obj: ObjUniforms;
-			delta: number; // 正面からの方位の差 [rad]
+			sx: number; // 画面上の横位置 (x/W)。0.5 より右が完成の側
 			pCur: number; // 今の工程値 (到着後は 1)
 			done: boolean; // 正面に着いて完成している
 			glitchT: number; // グリッチの進み 0..1 (負 = なし)
@@ -323,7 +323,7 @@
 				el,
 				state: orbitAt(el, 0),
 				obj,
-				delta: Math.PI,
+				sx: 0,
 				pCur: 0,
 				done: false,
 				glitchT: -1
@@ -506,10 +506,8 @@
 			if (announce) dispatch('focus', items[focusIndex].id);
 		};
 
-		// ── 工程の軸 ── デスクトップはポインタに緩やかに連動 (来た人が工程をなぞれる)。
-		// モバイル・タッチ・reduced-motion では静止したグラデーション。
+		// ── 工程の軸 ── BH09: 画面の真ん中の鉛直線で左右に割る (左 = 製図、右 = 完成)。境目は動かさない
 		const axis: Axis = { split: 0.5, span: 0, uiSpan: 0.9, dir: [1, 0] };
-		const fixedAxis = small || coarse || prefersReduced;
 		let lastMaskSplit = -1,
 			lastMaskSpan = -1;
 		// SVG の線の塗り (画面座標のグラデーション)。stop は描画後に 1 度だけ集める
@@ -557,9 +555,11 @@
 			renderer.getDrawingBufferSize(proc.uPRes.value);
 			uDpr.value = renderer.getPixelRatio();
 			proc.uPBandPx.value = 6 * uDpr.value;
-			// 工程の軸: 視線の Z の順 (左上 → 右上 → 左下 → 右下)。画面の比によらず同じ式 (process.ts)
-			axis.dir = GAZE_DIR;
-			rollTarget = -gazeAngle(axis.dir, W, H);
+			// 工程の軸 (BH09): 画面の真ん中の鉛直線で左右に割る (左 = 製図、右 = 完成)。傾きとは無関係
+			axis.dir = SPLIT_DIR;
+			// 傾き: BH08 で視線の Z の順から出した大きさ (横長 17.4°、縦長 47.3°) はそのまま、
+			// 向きだけを画面の鉛直中心軸で左右反転する (「/」→「\」)。ロールの符号を反転するだけ
+			rollTarget = +gazeAngle(GAZE_DIR, W, H);
 			// 正射影で近似: 方位の差 δ の点は、ロール前の画面で水平から α 下に見える
 			//   tan α = sin(仰角)·cos δ / sin δ。ロール後に隅の向きになる α = 隅の角 + ロール を解く
 			const pfR = Math.min(1, Math.max(0, (1 - W / Math.max(1, H)) / 0.42));
@@ -631,15 +631,12 @@
 		let snapAll = false;
 		const ease = (k: number, dt: number) => (snapAll ? 1 : Math.min(1, dt * k));
 		let simT = tune.t0 ?? 0;
-		// 焦点の惑星の方位の角速度 (rad/s)。カメラは追従の遅れ (ω / 2.6) だけ後ろにいるので、正面はその分を足して決める
-		let focusOmega = 0;
-		const prevAz: number[] = [];
 		// 検証用: 惑星ごとの工程の状態 (__orreryTune があるときだけ)
 		const dbg = (window as unknown as { __orreryInfo?: Record<string, unknown> }).__orreryInfo;
 		if (dbg)
 			dbg.planets = () =>
 				planets.map((p, i) => ({
-					delta: p.delta,
+					sx: p.sx,
 					p: p.pCur,
 					done: p.done,
 					glitchT: p.glitchT,
@@ -650,9 +647,6 @@
 			if (!tune.freeze && !prefersReduced) simT += dt;
 
 			// 惑星: ケプラー運動
-			// 正面の方位 = カメラが向いている焦点の位置 (視差とドラッグの分は除く)
-			const frontAz = camAz + focusOmega / 2.6 - azOffset - dragOffset - mx * 0.1;
-			proc.uPFrontAz.value = frontAz;
 			for (let i = 0; i < planets.length; i++) {
 				const pl = planets[i];
 				const s = orbitAt(pl.el, simT);
@@ -670,36 +664,6 @@
 				pl.fs += ((focused ? 1 : 0) - pl.fs) * ease(5, dt);
 				g.scale.setScalar(1 + 0.15 * pl.fs);
 				(pl.orbit.material as THREE.LineBasicMaterial).opacity = 0.16 + 0.4 * pl.fs;
-
-				// 軌道の工程: 正面 (焦点の位置) からの方位の差で決まる。到着で完成へスナップ
-				const az = Math.atan2(s.z, s.x);
-				if (i === focusIndex && dt > 0 && prevAz[i] !== undefined)
-					focusOmega += (norm(az - prevAz[i]) / dt - focusOmega) * ease(4, dt);
-				prevAz[i] = az;
-				pl.delta = Math.abs(norm(az - frontAz));
-				const pre = frontProcess(pl.delta);
-				const ready = prefersReduced || builtT >= 1;
-				if (!pl.done && ready && pl.delta < FRONT.snap) {
-					pl.done = true;
-					pl.glitchT = prefersReduced ? -1 : 0;
-				} else if (pl.done && pl.delta > FRONT.release && !(approach.active && i === focusIndex)) {
-					pl.done = false;
-				}
-				if (pl.glitchT >= 0) {
-					pl.glitchT += dt / FRONT.glitchSec;
-					if (pl.glitchT >= 1) {
-						pl.glitchT = -1;
-						pl.pCur = 1;
-					}
-				}
-				if (pl.glitchT < 0) {
-					// 完成は瞬時 (グリッチの終わり)、離れるときはゆっくり製図へ戻る
-					const target = pl.done ? 1 : pre;
-					pl.pCur =
-						pl.done || prefersReduced ? target : pl.pCur + (target - pl.pCur) * ease(1.6, dt);
-				}
-				pl.obj.uPObj.value = pl.glitchT >= 0 ? pre : pl.pCur;
-				pl.obj.uPGlitch.value = pl.glitchT >= 0 ? pl.glitchT : -1;
 			}
 			setApse(focusIndex);
 
@@ -754,6 +718,35 @@
 			camera.rotateZ(camRoll);
 			camera.updateMatrixWorld();
 
+			// 惑星の工程 (BH09): 画面の左右で決まる。中央の線を左から右へ越えた瞬間に、グリッチで完成へ
+			const ready = prefersReduced || builtT >= 1;
+			for (let i = 0; i < planets.length; i++) {
+				const pl = planets[i];
+				pl.sx = projectPx(pl.group.position).x / W;
+				const pre = splitProcess(pl.sx);
+				if (!pl.done && ready && pl.sx >= FRONT.snapX) {
+					pl.done = true;
+					pl.glitchT = prefersReduced ? -1 : 0;
+				} else if (pl.done && pl.sx < FRONT.releaseX && !(approach.active && i === focusIndex)) {
+					pl.done = false;
+				}
+				if (pl.glitchT >= 0) {
+					pl.glitchT += dt / FRONT.glitchSec;
+					if (pl.glitchT >= 1) {
+						pl.glitchT = -1;
+						pl.pCur = 1;
+					}
+				}
+				if (pl.glitchT < 0) {
+					// 完成は瞬時 (グリッチの終わり)。左へ戻ると約 0.6 秒で製図へ
+					// (BH06 の 1.6/s では、カメラが回ったとき左半分に完成品が残り「左 = 製図」が崩れる)
+					const target = pl.done ? 1 : pre;
+					pl.pCur = pl.done || prefersReduced ? target : pl.pCur + (target - pl.pCur) * ease(5, dt);
+				}
+				pl.obj.uPObj.value = pl.glitchT >= 0 ? pre : pl.pCur;
+				pl.obj.uPGlitch.value = pl.glitchT >= 0 ? pl.glitchT : -1;
+			}
+
 			canvas.style.opacity = String(0.45 + 0.55 * (1 - appE));
 			// 工程の軸を「!?」立方体に合わせる: 中央 (p = 0.5) を立方体の中心に置き、
 			// 立方体の幅で p が約 0.27 → 0.73 進むように伸縮する。主役の立体一つの中に、
@@ -766,8 +759,9 @@
 				const cr = Math.hypot(ce.x - cc.x, ce.y - cc.y);
 				const halfT = axisHalf(axis.dir, cr * 0.85, W, H);
 				const spanT = Math.min(0.9, Math.max(0.12, (halfT * 2) / 0.46));
-				// デスクトップはポインタで境目がゆっくり動く (立方体の幅の ±1/3 程度)
-				const splitT = axisT(axis, cc.x, cc.y, W, H) + (fixedAxis ? 0 : mx * spanT * 0.35);
+				// 境目は画面幅のちょうど真ん中に固定 (立方体の位置・ポインタ・傾きに動かされない)。
+				// 幅 (span) だけは立方体の見かけの大きさに合わせ、中央の立方体の中に工程の全段が入る
+				const splitT = 0.5;
 				const k = axis.span === 0 ? 1 : ease(1.6, dt);
 				axis.split += (splitT - axis.split) * k;
 				axis.span += (spanT - axis.span) * k;
@@ -872,6 +866,16 @@
 				.sort((a, b) =>
 					a === focusIndex ? -1 : b === focusIndex ? 1 : labelDist[a] - labelDist[b]
 				);
+			const placed: {
+				el: HTMLElement;
+				x: number;
+				y: number;
+				hw: number;
+				hh: number;
+				fsN: number;
+				focused: boolean;
+				shown: boolean;
+			}[] = [];
 			for (const i of order) {
 				const focused = i === focusIndex;
 				const p = proj[i];
@@ -895,7 +899,12 @@
 					[0, -1],
 					[1, 0],
 					[-1, 0],
-					[-ox, -oy]
+					[-ox, -oy],
+					// 斜め (狭い画面で上下左右がすべて塞がるとき用)
+					[0.71, -0.71],
+					[-0.71, -0.71],
+					[0.71, 0.71],
+					[-0.71, 0.71]
 				];
 				let best = { x: p.x, y: p.y, score: Infinity };
 				for (let k = 0; k < dirs.length; k++) {
@@ -909,20 +918,50 @@
 					// ラベル同士は少しでも重なれば強く避ける (面積だけだと数 px の接触を許してしまう)
 					const ovL = overlapArea(b, blocked);
 					const score =
-						(ovL > 0 ? 5000 : 0) +
+						(ovL > 0 ? 1e6 : 0) +
 						ovL * 4 +
 						overlapArea(b, disks) * 2 +
 						Math.hypot(lx - cx, ly - cy) * 3 +
 						k * 6; // 同点なら外向きを優先
 					if (score < best.score) best = { x: lx, y: ly, score };
 				}
-				el.style.transform = `translate(-50%,-50%) translate(${best.x.toFixed(1)}px,${best.y.toFixed(1)}px) scale(${fsN.toFixed(3)})`;
+				placed.push({ el, x: best.x, y: best.y, hw, hh, fsN, focused, shown: lo > 0 });
 				el.style.opacity = String(lo);
 				el.style.pointerEvents = approach.active || p.occluded ? 'none' : 'auto';
 				el.classList.toggle('is-focused', focused);
 				if (lo > 0)
-					blocked.push({ x0: best.x - hw, y0: best.y - hh, x1: best.x + hw, y1: best.y + hh });
+					// ラベル同士の間に 6 px のすき間を取る (測った大きさと描いた字形の差を吸収)
+					blocked.push({
+						x0: best.x - hw - 6,
+						y0: best.y - hh - 6,
+						x1: best.x + hw + 6,
+						y1: best.y + hh + 6
+					});
 			}
+
+			// 候補がすべて塞がっていて重なりが残るときは、焦点でない方を最短の向きへ押し出す (数回)
+			for (let it = 0; it < 4; it++) {
+				let moved = false;
+				for (let a = 0; a < placed.length; a++)
+					for (let b = a + 1; b < placed.length; b++) {
+						const A = placed[a],
+							B = placed[b];
+						if (!A.shown || !B.shown) continue;
+						const px = Math.min(A.x + A.hw, B.x + B.hw) - Math.max(A.x - A.hw, B.x - B.hw) + 6;
+						const py = Math.min(A.y + A.hh, B.y + B.hh) - Math.max(A.y - A.hh, B.y - B.hh) + 6;
+						if (px <= 0 || py <= 0) continue;
+						const M = B.focused ? A : B,
+							O = M === A ? B : A;
+						if (px < py) M.x += px * (M.x >= O.x ? 1 : -1);
+						else M.y += py * (M.y >= O.y ? 1 : -1);
+						M.x = Math.min(W - M.hw - 10, Math.max(M.hw + 10, M.x));
+						M.y = Math.min(H - safeBottom - M.hh, Math.max(safeTop + M.hh, M.y));
+						moved = true;
+					}
+				if (!moved) break;
+			}
+			for (const q of placed)
+				q.el.style.transform = `translate(-50%,-50%) translate(${q.x.toFixed(1)}px,${q.y.toFixed(1)}px) scale(${q.fsN.toFixed(3)})`;
 
 			svgEl.style.opacity = showUi ? '1' : '0';
 			// 製図の中心線 (一点鎖線の十字): 立方体と各惑星。製図側でだけ見える (マスク)

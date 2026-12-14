@@ -9,7 +9,7 @@
  * 同じ曲線を GLSL (立体・線・方眼の紙) と SVG のグラデーション (図面の UI) の両方に使う。
  * だから 3D と図面の UI の境目がずれない。
  *
- * BH06: 惑星だけは画面位置ではなく「軌道上の位置」で工程が決まる (frontProcess)。
+ * BH06: 惑星だけは「軌道上の位置」で工程が決まった。BH09 からは画面の左右 (splitProcess)。
  * 軌道の後方では製図、正面 (焦点の位置) に近づくほど進み、正面に着いた瞬間に
  * 帯ごとに完成へスナップする (グリッチ)。立方体と図面の UI は BH05 の画面位置のまま。
  */
@@ -48,14 +48,23 @@ export const stageOf = (p: number) => STAGES.find((s) => p < s.until) ?? STAGES[
  * - 後方 (δ = π) は製図 (p = 0)。正面に近づくほど進むが、着くまでは仕上げ途中 (0.7) で止める。
  * - δ < snap で「到着」: グリッチで完成 (p = 1) にスナップ。δ > release まで完成のまま (ヒステリシス)。
  */
+/**
+ * 製図と完成の分割 (BH09): 画面幅のちょうど真ん中の鉛直線で割る。左半分 = 製図、右半分 = 完成。
+ * 軸の傾き (ロール) にも立方体の位置にも影響されない。
+ * 惑星は中央の線を左から右へ越えた瞬間に、グリッチで完成へスナップする (BH06 の「到着」の置き換え)。
+ * 左半分では、中央の線に近づくほど工程が進む (線の手前で仕上げの途中まで)。
+ */
+export const SPLIT_DIR: [number, number] = [1, 0];
 export const FRONT = {
-	snap: 0.04,
-	release: 0.45,
+	snapX: 0.5, // これより右 (x/W) に入ったら完成
+	releaseX: 0.47, // これより左へ戻ったら解除 (線の上で行き来してもちらつかない幅)
+	reach: 0.32, // 左半分で工程が進み始める距離 (x/W、線から)
 	preMax: 0.7, // 到着前の上限 (仕上げ途中)
 	glitchSec: 0.36 // グリッチの長さ
 } as const;
-export const frontProcess = (delta: number) => {
-	const k = 1 - Math.min(1, Math.max(0, delta / Math.PI));
+/** 左半分での到着前の工程。sx = x/W */
+export const splitProcess = (sx: number) => {
+	const k = 1 - Math.min(1, Math.max(0, (FRONT.snapX - sx) / FRONT.reach));
 	return FRONT.preMax * Math.pow(k, 1.6);
 };
 
@@ -68,7 +77,7 @@ export type Axis = {
 	split: number; // 工程の中央 (p = 0.5) が来る位置 (軸上 0..1)
 	span: number; // p が 0 → 1 に進む軸上の長さ (立体の工程)
 	uiSpan: number; // 図面の UI の工程の長さ (立体より緩やかに、画面の端まで薄れていく)
-	dir: [number, number]; // 正規化した CSS の座標 (x/W 右、y/H 下)。GAZE_DIR を使う
+	dir: [number, number]; // 正規化した CSS の座標 (x/W 右、y/H 下)。BH09 からは SPLIT_DIR (左 → 右)
 };
 
 /**
@@ -393,8 +402,8 @@ export function patchOrbit(mat: THREE.LineBasicMaterial, u: ProcessUniforms) {
 				`{
 					float pU = procPui();
 					diffuseColor.a *= ${LINE_CURVE.orbit};
-					float d = abs(mod(vAng - uPFrontAz + 3.14159265, 6.2831853) - 3.14159265);
-					float k = 1.0 - smoothstep(0.35, 2.4, d);
+					// BH09: 左半分は点線 (製図)、右半分は実線 (完成)。中央の線の前後で切り替わる
+					float k = smoothstep(0.44, 0.56, gl_FragCoord.x / uPRes.x);
 					if (fract(vDist / 0.16) > mix(0.42, 1.01, smoothstep(0.3, 0.8, k))) discard;
 					diffuseColor.a *= mix(0.45, 1.0, k);
 				}
