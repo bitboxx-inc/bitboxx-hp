@@ -55,6 +55,8 @@ export const stageOf = (p: number) => STAGES.find((s) => p < s.until) ?? STAGES[
  * 左半分では、中央の線に近づくほど工程が進む (線の手前で仕上げの途中まで)。
  */
 export const SPLIT_DIR: [number, number] = [1, 0];
+/** 境目の幅 (画面幅に対する割合)。この幅の中で製図 → 完成の全段を通る */
+export const SPLIT_SPAN = 0.04;
 export const FRONT = {
 	snapX: 0.5, // これより右 (x/W) に入ったら完成
 	releaseX: 0.47, // これより左へ戻ったら解除 (線の上で行き来してもちらつかない幅)
@@ -98,11 +100,6 @@ export function gazeAngle(dir: [number, number], W: number, H: number) {
 	return Math.atan2(dir[0] / W, dir[1] / H);
 }
 
-/** 半径 r px の円が、軸上で占める t の幅の半分 */
-export function axisHalf(dir: [number, number], r: number, W: number, H: number) {
-	return (r * Math.hypot(dir[0] / W, dir[1] / H)) / (Math.abs(dir[0]) + Math.abs(dir[1]));
-}
-
 /** 軸上の位置 t (0..1、CSS の linear-gradient と同じ定義) */
 export function axisT(axis: Axis, x: number, y: number, W: number, H: number) {
 	const [dx, dy] = axis.dir;
@@ -131,9 +128,9 @@ export type ProcessUniforms = {
 	uPBandPx: { value: number }; // グリッチの帯の高さ (デバイス px)
 };
 
-/** 立体ごとの工程 (BH06)。uPObj < 0 なら画面位置 (BH05) に従う */
+/** 立体ごとの uniform。BH11: 工程は画面座標で決まり、uPObj は「常に完成」(>= 1、中央のキューブ) の印だけ */
 export type ObjUniforms = {
-	uPObj: { value: number }; // この立体の工程値 (到着前の値)
+	uPObj: { value: number }; // 1 以上 = 常に完成。それ以外は画面の左右に従う
 	uPGlitch: { value: number }; // グリッチの進み 0..1 (負 = なし)
 	uPSeed: { value: number };
 };
@@ -186,19 +183,20 @@ float procT() {
 	return dot(c, uPDir) / (abs(uPDir.x) + abs(uPDir.y)) + 0.5;
 }
 // 工程値 p。読み込み直後は全体が製図から組み上がる (uPBuilt: 0 → 1)
-// 惑星 (uPObj >= 0) は軌道の工程。グリッチ中は画面の横の帯ごとに、到着前の値か完成 (1) かを
-// 選ぶ。帯の選び方は約 45 Hz で変わり、進むほど完成の帯が増える = 「描画が完了していく」
+// グリッチ中は画面の横の帯ごとに、画面の値か完成 (1) かを選ぶ。
+// 帯の選び方は約 45 Hz で変わり、進むほど完成の帯が増える = 「描画が完了していく」
 float procP() {
-	if (uPObj >= 0.0) {
-		float p = uPObj;
-		if (uPGlitch >= 0.0) {
-			float band = floor(gl_FragCoord.y / uPBandPx);
-			float stepN = floor(uPGlitch * 16.0);
-			p = procHash(vec2(band, stepN + uPSeed)) < pow(uPGlitch, 0.8) ? 1.0 : uPObj;
-		}
-		return min(p, uPBuilt);
+	// BH11: 中央のキューブ (uPObj >= 1) は常に完成。読み込みの組み上がりも受けない
+	if (uPObj >= 1.0) return 1.0;
+	// 画面座標そのもので決まる (物体単位ではない)。中央の線をまたぐ形は、形の途中で切り替わる
+	float p = clamp(0.5 + (procT() - uPSplit) / uPSpan, 0.0, 1.0);
+	// 惑星のグリッチ (中央の線を越えた瞬間): 帯ごとに、完成 (1) か画面の値かを選ぶ
+	if (uPGlitch >= 0.0) {
+		float band = floor(gl_FragCoord.y / uPBandPx);
+		float stepN = floor(uPGlitch * 16.0);
+		p = procHash(vec2(band, stepN + uPSeed)) < pow(uPGlitch, 0.8) ? 1.0 : p;
 	}
-	return min(clamp(0.5 + (procT() - uPSplit) / uPSpan, 0.0, 1.0), uPBuilt);
+	return min(p, uPBuilt);
 }
 // 図面の UI 用の工程値 (同じ中心、より長い区間)
 float procPui() {

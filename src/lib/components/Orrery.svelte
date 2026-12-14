@@ -3,11 +3,11 @@
 		id: string;
 		label: string; // 和文
 		en: string; // 欧文ラベル
-		solid: string; // プラトン立体: tetra | octa | hexa | dodeca | icosa
+		solid: string; // 立体: cylinder | octa | hexa | dodeca | icosa (BH11: 四面体は使わない)
 	};
 	/** 立体の欧文名 (図面の表題欄・読み出しで共用) */
 	export const SOLID_NAME: Record<string, string> = {
-		tetra: 'TETRAHEDRON',
+		cylinder: 'CYLINDER',
 		octa: 'OCTAHEDRON',
 		hexa: 'HEXAHEDRON',
 		dodeca: 'DODECAHEDRON',
@@ -53,6 +53,7 @@
 		createObjUniforms,
 		splitProcess,
 		SPLIT_DIR,
+		SPLIT_SPAN,
 		FRONT,
 		orbitAttributes,
 		patchOrbit,
@@ -60,7 +61,6 @@
 		type ObjUniforms,
 		patchLine,
 		patchSurface,
-		axisHalf,
 		GAZE_DIR,
 		gazeAngle,
 		fadeAt,
@@ -84,7 +84,6 @@
 	let reticleEl: HTMLDivElement;
 	// 図面の UI
 	let svgEl: SVGSVGElement;
-	let centerMarks: SVGPathElement;
 	let planetMarks: SVGPathElement[] = [];
 	let dimSolid: SVGPathElement, dimHidden: SVGPathElement, dimText: SVGTextElement;
 	let apsQ: SVGGElement, apsBigQ: SVGGElement;
@@ -234,12 +233,10 @@
 		// ── 製図とワイヤーフレーム ── 原始形状から作る線 (生成は一瞬で軽い)。
 		// 製図 = 稜線 (①)、ワイヤー = 三角形分割の網 (②)。どちらも工程値で濃さが決まり、
 		// 製図側にだけ現れる。読み込み前は全体が製図として描かれる。
-		const draftMat = lineMat(0.8, 'draft');
-		const wireMat = lineMat(0.34, 'wire');
 		const solidGeo = (s: string): THREE.BufferGeometry => {
 			switch (s) {
-				case 'tetra':
-					return new THREE.TetrahedronGeometry(0.4);
+				case 'cylinder':
+					return new THREE.CylinderGeometry(0.25, 0.25, 0.46, 48, 1);
 				case 'hexa':
 					return new THREE.BoxGeometry(0.42, 0.42, 0.42);
 				case 'octa':
@@ -253,19 +250,23 @@
 		const addDrawing = (
 			geo: THREE.BufferGeometry,
 			parent: THREE.Object3D,
-			wireSrc?: THREE.BufferGeometry,
-			mats = { draft: draftMat, wire: wireMat }
+			wireSrc: THREE.BufferGeometry | undefined,
+			mats: { draft: THREE.Material; wire: THREE.Material }
 		) => {
-			parent.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), mats.draft));
+			// 30°: 多面体の稜はすべて、円柱は縁の輪だけ (側面の継ぎ目は製図に描かない)
+			parent.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 30), mats.draft));
 			parent.add(new THREE.LineSegments(new THREE.WireframeGeometry(wireSrc ?? geo), mats.wire));
 			geo.dispose();
 			wireSrc?.dispose();
 		};
-		// 立方体のワイヤーは 4×4 の格子 (CAD のメッシュの見え方)
+		// 立方体のワイヤーは 4×4 の格子 (CAD のメッシュの見え方)。読み込み前の仮の姿。
+		// BH11: モデルが届いたら cubeObj.uPObj = 1 にして、立方体は常に全体を完成図で描く (線は消える)
+		const cubeObj = createObjUniforms();
 		addDrawing(
 			new THREE.BoxGeometry(CUBE, CUBE, CUBE),
 			cube,
-			new THREE.BoxGeometry(CUBE, CUBE, CUBE, 4, 4, 4)
+			new THREE.BoxGeometry(CUBE, CUBE, CUBE, 4, 4, 4),
+			{ draft: lineMat(0.8, 'draft', cubeObj), wire: lineMat(0.34, 'wire', cubeObj) }
 		);
 
 		// ── 惑星 ──
@@ -291,12 +292,30 @@
 			const group = new THREE.Group();
 			// 惑星の線と面は、この惑星の工程値 (obj) を見る
 			const obj = createObjUniforms(i * 7.13 + 1.7);
-			addDrawing(solidGeo(it.solid), group, undefined, {
-				draft: lineMat(0.8, 'draft', obj),
-				wire: lineMat(0.34, 'wire', obj)
-			});
+			const mats = { draft: lineMat(0.8, 'draft', obj), wire: lineMat(0.34, 'wire', obj) };
+			const cyl = it.solid === 'cylinder';
+			// 円柱のワイヤーは 12 本の母線 (48 分割のままだと線が詰まって面に見える)
+			addDrawing(
+				solidGeo(it.solid),
+				group,
+				cyl ? new THREE.CylinderGeometry(0.25, 0.25, 0.46, 12, 1) : undefined,
+				mats
+			);
+			// 円柱の製図: 縁の輪 2 本だけでは輪に見えるので、母線を 4 本足して筒と読ませる
+			if (cyl) {
+				const gen: number[] = [];
+				for (let k = 0; k < 4; k++) {
+					const a = (k * Math.PI) / 2;
+					const x = 0.25 * Math.cos(a),
+						z = 0.25 * Math.sin(a);
+					gen.push(x, -0.23, z, x, 0.23, z);
+				}
+				const gg = new THREE.BufferGeometry();
+				gg.setAttribute('position', new THREE.Float32BufferAttribute(gen, 3));
+				group.add(new THREE.LineSegments(gg, mats.draft));
+			}
 			scene.add(group);
-			// 軌道 = 工程ライン: 後方は点線で薄く、正面に近づくほど実線で濃く
+			// 軌道 = 工程ライン: 左半分は点線 (製図)、右半分は実線 (完成)
 			const pts = orbitPath(el, 256);
 			const oa = orbitAttributes(pts);
 			const og = new THREE.BufferGeometry();
@@ -415,15 +434,16 @@
 					m.dispose();
 				}
 			});
-			// クレイ → 仕上げの工程をシェーダに足す。立方体は画面位置 (BH05)、
-			// 惑星は自分の工程値 (BH06)。枠の材質は 5 つで共有されているので、惑星ごとに複製する
+			// クレイ → 仕上げの工程をシェーダに足す。立方体は常に完成 (BH11)、惑星は画面の左右。
+			// 枠の材質は 5 つで共有されているので、惑星ごとに複製する (グリッチの uniform が惑星ごと)
 			const cubeModel = root.getObjectByName('cube');
 			if (cubeModel) {
 				cubeModel.traverse((o) => {
 					const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
-					if (m) patchSurface(m, proc);
+					if (m) patchSurface(m, proc, cubeObj);
 				});
 				cube.add(cubeModel);
+				cubeObj.uPObj.value = 1;
 			}
 			const originals = new Set<THREE.Material>();
 			items.forEach((it, i) => {
@@ -538,7 +558,6 @@
 			lastMaskSplit = axis.split;
 			lastMaskSpan = axis.span;
 			setGradient('bh05-ui', CURVES.uiOut, axis.uiSpan, svgEl);
-			setGradient('bh05-draft', CURVES.draftOut, axis.span, svgEl);
 		};
 
 		// ── サイズ ──
@@ -640,7 +659,8 @@
 					p: p.pCur,
 					done: p.done,
 					glitchT: p.glitchT,
-					focus: i === focusIndex
+					focus: i === focusIndex,
+					proj: lastProj[i] // 画面上の円 (中心・外接球の半径 px)。幅スキャンの惑星どうしの重なり判定に使う
 				}));
 		let lastReadout = -1;
 		const frame = (time: number, dt: number) => {
@@ -743,28 +763,15 @@
 					const target = pl.done ? 1 : pre;
 					pl.pCur = pl.done || prefersReduced ? target : pl.pCur + (target - pl.pCur) * ease(5, dt);
 				}
-				pl.obj.uPObj.value = pl.glitchT >= 0 ? pre : pl.pCur;
 				pl.obj.uPGlitch.value = pl.glitchT >= 0 ? pl.glitchT : -1;
 			}
 
 			canvas.style.opacity = String(0.45 + 0.55 * (1 - appE));
-			// 工程の軸を「!?」立方体に合わせる: 中央 (p = 0.5) を立方体の中心に置き、
-			// 立方体の幅で p が約 0.27 → 0.73 進むように伸縮する。主役の立体一つの中に、
-			// 製図から完成までが全部入る。左の惑星は製図、右の惑星は完成品として読める。
-			// (着陸中はカメラが寄るので、軸は直前の値のまま止める)
+			// 工程の境目 (BH11): 画面幅の真ん中に固定し、幅は画面の 4%。中央をまたぐ形は、その形の途中で
+			// 製図から完成へ切り替わる。立方体は常に完成なので、立方体の大きさには合わせない
 			if (!approach.active) {
-				const cc = projectPx(ORIGIN);
-				tmp2.setFromMatrixColumn(camera.matrixWorld, 1).multiplyScalar(CUBE * 0.62);
-				const ce = projectPx(tmp2);
-				const cr = Math.hypot(ce.x - cc.x, ce.y - cc.y);
-				const halfT = axisHalf(axis.dir, cr * 0.85, W, H);
-				const spanT = Math.min(0.9, Math.max(0.12, (halfT * 2) / 0.46));
-				// 境目は画面幅のちょうど真ん中に固定 (立方体の位置・ポインタ・傾きに動かされない)。
-				// 幅 (span) だけは立方体の見かけの大きさに合わせ、中央の立方体の中に工程の全段が入る
-				const splitT = 0.5;
-				const k = axis.span === 0 ? 1 : ease(1.6, dt);
-				axis.split += (splitT - axis.split) * k;
-				axis.span += (spanT - axis.span) * k;
+				axis.split = 0.5;
+				axis.span = SPLIT_SPAN;
 				proc.uPSplit.value = axis.split;
 				proc.uPSpan.value = axis.span;
 				updateMasks();
@@ -964,14 +971,12 @@
 				q.el.style.transform = `translate(-50%,-50%) translate(${q.x.toFixed(1)}px,${q.y.toFixed(1)}px) scale(${q.fsN.toFixed(3)})`;
 
 			svgEl.style.opacity = showUi ? '1' : '0';
-			// 製図の中心線 (一点鎖線の十字): 立方体と各惑星。製図側でだけ見える (マスク)
+			// 製図の中心線 (一点鎖線の十字): 各惑星。立方体は常に完成なので付けない (BH11)
 			{
 				let d = '';
 				const mark = (x: number, y: number, L: number) => {
 					d += `M${(x - L).toFixed(1)},${y.toFixed(1)}H${(x + L).toFixed(1)}M${x.toFixed(1)},${(y - L).toFixed(1)}V${(y + L).toFixed(1)}`;
 				};
-				mark(cubeC.x, cubeC.y, cubeR * 1.3);
-				centerMarks.setAttribute('d', d);
 				// 惑星の中心線は、その惑星の工程 (軌道) で濃さが決まる
 				proj.forEach((p, i) => {
 					const el = planetMarks[i];
@@ -979,7 +984,7 @@
 					d = '';
 					if (!p.hidden && !p.occluded) mark(p.x, p.y, p.rpx * 1.35 + 6);
 					el.setAttribute('d', d);
-					const pe = planets[i].glitchT >= 0 ? planets[i].obj.uPObj.value : planets[i].pCur;
+					const pe = planets[i].pCur;
 					el.style.strokeOpacity = (
 						0.5 *
 						(1 - smooth(CURVES.draftOut, Math.min(pe, builtT < 0 ? 0 : proc.uPBuilt.value)))
@@ -1405,12 +1410,8 @@
 			<linearGradient id="bh05-ui" gradientUnits="userSpaceOnUse">
 				{#each STOP_KEYS as k (k)}<stop stop-color="#111014" />{/each}
 			</linearGradient>
-			<linearGradient id="bh05-draft" gradientUnits="userSpaceOnUse">
-				{#each STOP_KEYS as k (k)}<stop stop-color="#111014" />{/each}
-			</linearGradient>
 		</defs>
-		<!-- 製図の中心線 (一点鎖線の十字)。製図側でだけ見える -->
-		<path bind:this={centerMarks} class="center-ln" />
+		<!-- 惑星の中心線 (一点鎖線の十字) -->
 		{#each items as it, i (it.id)}<path
 				bind:this={planetMarks[i]}
 				class="planet-center-ln"
@@ -1573,13 +1574,6 @@
 	.drafting :global(.planet-center-ln) {
 		fill: none;
 		stroke: #111014;
-		stroke-width: 0.75px;
-		stroke-dasharray: 10 2.5 1.5 2.5;
-	}
-	.drafting :global(.center-ln) {
-		fill: none;
-		stroke: url(#bh05-draft);
-		stroke-opacity: 0.5;
 		stroke-width: 0.75px;
 		stroke-dasharray: 10 2.5 1.5 2.5;
 	}
