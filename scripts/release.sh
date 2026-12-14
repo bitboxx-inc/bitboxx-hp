@@ -73,6 +73,7 @@ if [[ "${CI:-}" != "true" && "$branch" == "main" && -n "$(git status --porcelain
 fi
 
 CLOUDFLARE_API_TOKEN="$token" CLOUDFLARE_ACCOUNT_ID="$account" \
+CLOUDFLARE_ACCOUNT_ID="$account"
 $WRANGLER pages deploy "$OUTPUT_DIR" \
   --project-name "$PROJECT_NAME" \
   --branch "$branch" \
