@@ -1,11 +1,13 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { fade } from 'svelte/transition';
+	import { cubicIn, expoOut } from 'svelte/easing';
 	import { base } from '$app/paths';
 	import companyInfo from '$lib/data/company_info.json';
 	import orreryData from '$lib/data/orrery.json';
 	import PrivacyPolicy from '$lib/domains/PrivacyPolicy.svelte';
-	import Orrery, { type OrreryItem } from '$lib/components/Orrery.svelte';
+	import Orrery, { SOLID_NAME, type OrreryItem } from '$lib/components/Orrery.svelte';
+	import PanelHead from '$lib/components/PanelHead.svelte';
 	import { SITE_URL, SITE_NAME, SITE_ALT_NAMES, CONTACT_EMAIL, abs } from '$lib/site';
 	import { newsIndex } from '$lib/news/loader';
 
@@ -198,8 +200,129 @@
 		return (Date.now() - new Date(y, m - 1, d).getTime()) / 86400000;
 	}
 
+	// ── 詳細の窓: 表題欄と開閉 (BH08) ──
+	// 表題欄: 何番目の軌道の、どの立体の図面か (オアリーの読み出し ORBIT 0n/05 と同じ数え方)
+	function sheetOf(id: string): { sheet: string; solid: string | null } {
+		const i = planets.findIndex((p) => p.id === id);
+		if (i < 0) return { sheet: id.toUpperCase(), solid: null };
+		const pad = (n: number) => String(n).padStart(2, '0');
+		return {
+			sheet: `${pad(i + 1)}/${pad(planets.length)}`,
+			solid: SOLID_NAME[planets[i].solid] ?? null
+		};
+	}
+	// 窓が広がり始める点 (押した惑星のレティクル)。ハッシュで直接開いたときは画面の中央
+	let openFrom: { x: number; y: number; r: number } | null = null;
+	// マウント直後に「文書の全節 → 窓 1 枚」へ切り替わるときは遷移させない
+	let animatePanels = false;
+	let reducedMotion = false;
+
+	// 窓: 紙は不透明度を早く上げきり (背後の宇宙と文字が混ざらない)、レティクルの点から広がる。
+	// transform と opacity だけ。本文は CSS で少し遅れて出る (.panel-inner)
+	function sheetIn(node: HTMLElement) {
+		if (!animatePanels) return { duration: 0 };
+		if (reducedMotion) return { duration: 150, css: (t: number) => `opacity:${t}` };
+		const ox = openFrom ? openFrom.x - node.offsetLeft : node.offsetWidth / 2;
+		const oy = openFrom ? openFrom.y - node.offsetTop : node.offsetHeight / 2;
+		return {
+			delay: 90,
+			duration: 420,
+			easing: expoOut,
+			css: (t: number) =>
+				`transform-origin:${ox.toFixed(0)}px ${oy.toFixed(0)}px;transform:scale(${(0.9 + 0.1 * t).toFixed(4)});opacity:${Math.min(1, t * 2.6).toFixed(3)}`
+		};
+	}
+	// 閉じる: 本文ごと紙が薄れながら、もとの点へ少し縮む (開くの逆)
+	function sheetOut(node: HTMLElement) {
+		if (!animatePanels) return { duration: 0 };
+		if (reducedMotion) return { duration: 120, css: (t: number) => `opacity:${t}` };
+		// 先に文字を退かせ (CSS)、紙は不透明のまま。紙が薄れるのは後半だけ (背後の宇宙と文字が混ざらない)
+		node.classList.add('is-closing');
+		const ox = openFrom ? openFrom.x - node.offsetLeft : node.offsetWidth / 2;
+		const oy = openFrom ? openFrom.y - node.offsetTop : node.offsetHeight / 2;
+		return {
+			duration: 260,
+			easing: cubicIn,
+			css: (t: number) =>
+				`transform-origin:${ox.toFixed(0)}px ${oy.toFixed(0)}px;transform:scale(${(0.94 + 0.06 * t).toFixed(4)});opacity:${Math.min(1, t * 2.2).toFixed(3)}`
+		};
+	}
+
+	// 窓の四隅の印 (製図のトンボ)。レティクルの四隅から窓の四隅へ広がり、開いている間は窓の外角に残る。
+	// 4 つの角を translate だけで動かす (線幅は変わらない)
+	const MK = 12; // 印の腕の長さ (px)
+	const MK_GAP = 7; // 窓の角からの離れ
+	type Box = { l: number; t: number; r: number; b: number };
+	function sheetBox(): Box | null {
+		const el = document.querySelector<HTMLElement>('.content-root.as-panel .doc-section');
+		if (!el) return null;
+		const l = el.offsetLeft - MK_GAP,
+			t = el.offsetTop - MK_GAP;
+		return { l, t, r: l + el.offsetWidth + MK_GAP * 2, b: t + el.offsetHeight + MK_GAP * 2 };
+	}
+	function reticleBox(): Box | null {
+		if (!openFrom) return null;
+		const { x, y, r } = openFrom;
+		return { l: x - r, t: y - r, r: x + r, b: y + r };
+	}
+	function placeMarks(node: HTMLElement, a: Box, b: Box, k: number) {
+		const L = (u: number, v: number) => u + (v - u) * k;
+		const l = L(a.l, b.l),
+			t = L(a.t, b.t),
+			r = L(a.r, b.r),
+			bt = L(a.b, b.b);
+		const pts = [
+			[l, t],
+			[r - MK, t],
+			[l, bt - MK],
+			[r - MK, bt - MK]
+		];
+		node.querySelectorAll<HTMLElement>('.mk').forEach((m, i) => {
+			m.style.transform = `translate(${pts[i][0].toFixed(1)}px,${pts[i][1].toFixed(1)}px)`;
+		});
+	}
+	function marksIn(node: HTMLElement) {
+		let to: Box | null = null;
+		let from: Box | null = null;
+		const anim = animatePanels && !reducedMotion;
+		return {
+			duration: anim ? 440 : 0,
+			easing: expoOut,
+			tick: (k: number) => {
+				to ??= sheetBox();
+				from ??= reticleBox() ?? to;
+				if (to && from) placeMarks(node, from, to, anim ? k : 1);
+			},
+			css: (k: number) => `opacity:${anim ? Math.min(1, k * 4).toFixed(3) : 1}`
+		};
+	}
+	function marksOut(node: HTMLElement) {
+		const from = reticleBox();
+		const to = sheetBox();
+		const anim = animatePanels && !reducedMotion && !!from && !!to;
+		return {
+			duration: anim ? 320 : 0,
+			easing: cubicIn,
+			tick: (k: number) => {
+				if (anim) placeMarks(node, from!, to!, k);
+			},
+			css: (k: number) => `opacity:${Math.min(1, k * 1.6).toFixed(3)}`
+		};
+	}
+	// 開いている間は窓の角に合わせ続ける (画面の大きさが変わったとき)
+	function marksFollow(node: HTMLElement) {
+		const onResize = () => {
+			const b = sheetBox();
+			if (b) placeMarks(node, b, b, 1);
+		};
+		window.addEventListener('resize', onResize);
+		return { destroy: () => window.removeEventListener('resize', onResize) };
+	}
+
 	onMount(() => {
 		mounted = true;
+		reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+		tick().then(() => (animatePanels = true));
 		// 幕のフェード完了後に DOM から除去
 		const introTimer = setTimeout(() => (showIntro = false), 650);
 		beaconIsNew = !!latestNews && daysSince(latestNews.sortKey) <= 30;
@@ -212,6 +335,7 @@
 		}
 		const onPop = () => {
 			const h = (location.hash || '').replace('#', '') as ViewId;
+			openFrom = null;
 			if (isViewId(h)) enter(h, false);
 			else back(false);
 		};
@@ -243,6 +367,7 @@
 			orrery?.leave();
 			return;
 		}
+		openFrom = orrery?.reticle() ?? null;
 		enter(node.content ?? node.id, true);
 	}
 
@@ -365,7 +490,15 @@
 				{#if latestNews}
 					<button
 						class="news-beacon pointer-events-auto absolute left-5 md:left-9 top-[3.05rem] md:top-[4.05rem] text-left"
-						on:click={() => enter('news', true)}
+						on:click={(e) => {
+							const b = e.currentTarget.getBoundingClientRect();
+							openFrom = {
+								x: b.left + b.width / 2,
+								y: b.top + b.height / 2,
+								r: Math.max(b.width, b.height) / 2
+							};
+							enter('news', true);
+						}}
 						aria-label={`お知らせ: ${latestNews.title}`}
 					>
 						<span class="beacon-rule" aria-hidden="true"></span>
@@ -403,6 +536,11 @@
 				aria-label="閉じる"
 				transition:fade={{ duration: 260 }}
 			></button>
+			<div class="sheet-marks" aria-hidden="true" in:marksIn out:marksOut use:marksFollow>
+				<span class="mk tl"></span><span class="mk tr"></span><span class="mk bl"></span><span
+					class="mk br"
+				></span>
+			</div>
 		{/if}
 	{/if}
 
@@ -411,13 +549,10 @@
        ハイドレーション後は選ばれた節を、テックなデジタルウィンドウとして開く。 -->
 	<div class="content-root" class:as-panel={mounted}>
 		{#if !mounted || view === 'about'}
-			<section id="about" class="doc-section" bind:this={panelScroller}>
-				{#if mounted}<div class="panel-head">
-						<button class="back-btn" on:click={() => back()}>← 戻る</button>
-						<p class="panel-en">{titles.about.en}</p>
-					</div>{/if}
+			<section id="about" class="doc-section" bind:this={panelScroller} in:sheetIn out:sheetOut>
+				{#if mounted}<PanelHead {...sheetOf('about')} on:back={() => back()} />{/if}
 				<div class="panel-inner">
-					<h2 class="sec-label">私たちのこと</h2>
+					<h2 class="sec-label" data-en={titles.about.en}>私たちのこと</h2>
 					<p
 						class="mt-8 md:mt-12 max-w-3xl font-mincho text-[20px] md:text-[28px] leading-[1.9] text-ink tracking-[0.02em]"
 					>
@@ -473,14 +608,11 @@
 		{/if}
 
 		{#if !mounted || view === 'business'}
-			<section id="business" class="doc-section" bind:this={panelScroller}>
-				{#if mounted}<div class="panel-head">
-						<button class="back-btn" on:click={() => back()}>← 戻る</button>
-						<p class="panel-en">{titles.business.en}</p>
-					</div>{/if}
+			<section id="business" class="doc-section" bind:this={panelScroller} in:sheetIn out:sheetOut>
+				{#if mounted}<PanelHead {...sheetOf('business')} on:back={() => back()} />{/if}
 				<div class="panel-inner">
 					<div class="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
-						<h2 class="sec-label">事業内容</h2>
+						<h2 class="sec-label" data-en={titles.business.en}>事業内容</h2>
 						<p class="font-mincho text-[13px] text-ink/50">
 							提供するもの<span class="mx-3 text-ink/30">／</span>そこから生まれる価値
 						</p>
@@ -514,13 +646,10 @@
 		{/if}
 
 		{#if !mounted || view === 'works'}
-			<section id="works" class="doc-section" bind:this={panelScroller}>
-				{#if mounted}<div class="panel-head">
-						<button class="back-btn" on:click={() => back()}>← 戻る</button>
-						<p class="panel-en">{titles.works.en}</p>
-					</div>{/if}
+			<section id="works" class="doc-section" bind:this={panelScroller} in:sheetIn out:sheetOut>
+				{#if mounted}<PanelHead {...sheetOf('works')} on:back={() => back()} />{/if}
 				<div class="panel-inner">
-					<h2 class="sec-label">実績</h2>
+					<h2 class="sec-label" data-en={titles.works.en}>実績</h2>
 					<div class="mt-8 md:mt-12">
 						{#each works as w}
 							<article
@@ -543,13 +672,10 @@
 		{/if}
 
 		{#if !mounted || view === 'company'}
-			<section id="company" class="doc-section" bind:this={panelScroller}>
-				{#if mounted}<div class="panel-head">
-						<button class="back-btn" on:click={() => back()}>← 戻る</button>
-						<p class="panel-en">{titles.company.en}</p>
-					</div>{/if}
+			<section id="company" class="doc-section" bind:this={panelScroller} in:sheetIn out:sheetOut>
+				{#if mounted}<PanelHead {...sheetOf('company')} on:back={() => back()} />{/if}
 				<div class="panel-inner">
-					<h2 class="sec-label">会社概要</h2>
+					<h2 class="sec-label" data-en={titles.company.en}>会社概要</h2>
 					<dl class="mt-8 md:mt-12">
 						{#each companyFacts as [label, value]}
 							<div class="grid grid-cols-12 gap-3 md:gap-10 py-6 md:py-7 border-t border-ink/15">
@@ -569,13 +695,10 @@
 		{/if}
 
 		{#if newsIndex.length && (!mounted || view === 'news')}
-			<section id="news" class="doc-section" bind:this={panelScroller}>
-				{#if mounted}<div class="panel-head">
-						<button class="back-btn" on:click={() => back()}>← 戻る</button>
-						<p class="panel-en">NEWS</p>
-					</div>{/if}
+			<section id="news" class="doc-section" bind:this={panelScroller} in:sheetIn out:sheetOut>
+				{#if mounted}<PanelHead {...sheetOf('news')} on:back={() => back()} />{/if}
 				<div class="panel-inner">
-					<h2 class="sec-label">お知らせ</h2>
+					<h2 class="sec-label" data-en={'NEWS'}>お知らせ</h2>
 					<ol class="mt-8 md:mt-12">
 						{#each newsIndex as n (n.slug)}
 							<li class="grid md:grid-cols-12 gap-2 md:gap-10 py-8 md:py-10 border-t border-ink/15">
@@ -607,13 +730,10 @@
 		{/if}
 
 		{#if !mounted || view === 'contact'}
-			<section id="contact" class="doc-section" bind:this={panelScroller}>
-				{#if mounted}<div class="panel-head">
-						<button class="back-btn" on:click={() => back()}>← 戻る</button>
-						<p class="panel-en">{titles.contact.en}</p>
-					</div>{/if}
+			<section id="contact" class="doc-section" bind:this={panelScroller} in:sheetIn out:sheetOut>
+				{#if mounted}<PanelHead {...sheetOf('contact')} on:back={() => back()} />{/if}
 				<div class="panel-inner">
-					<h2 class="sec-label">お問い合わせ</h2>
+					<h2 class="sec-label" data-en={titles.contact.en}>お問い合わせ</h2>
 					<p
 						class="mt-6 md:mt-8 max-w-2xl font-mincho text-[15px] md:text-[17px] leading-[2] text-ink/75"
 					>
@@ -821,7 +941,7 @@
 		content: '';
 		width: 34px;
 		height: 1px;
-		background: linear-gradient(90deg, rgba(255, 38, 48, 0.7), rgba(255, 38, 48, 0));
+		background: linear-gradient(90deg, rgb(var(--ink-rgb) / 0.5), rgb(var(--ink-rgb) / 0));
 	}
 
 	/* ── お知らせ「交信ビーコン」(HUD 左上・ロゴ直下) ── */
@@ -965,83 +1085,123 @@
 		padding: 4vh 3vw;
 		pointer-events: none;
 	}
+	/* モバイル: 窓はほぼ全面の紙。外周の余白は四隅の印が収まるだけ */
+	@media (max-width: 767px) {
+		:global(.is-app) .content-root.as-panel {
+			padding: 12px;
+		}
+		:global(.is-app) .content-root.as-panel .doc-section {
+			width: 100%;
+			max-height: calc(100dvh - 24px);
+		}
+	}
 	:global(.is-app) .content-root.as-panel .doc-section {
 		position: relative;
 		width: min(94vw, 1080px);
-		height: min(88vh, 880px);
+		/* 高さは中身に合わせる (上限だけ)。会社概要のような短い節で下が空かない */
+		max-height: min(88vh, 880px);
 		overflow-y: auto;
 		overflow-x: hidden;
-		padding: 0 1.4rem 3rem;
+		padding: 0 1.25rem 3rem;
 		/* 白い紙のウィンドウ。宇宙は背後の白い幕越しに残る。ぼかしは使わない */
 		background: #ffffff;
 		border: 1px solid rgb(var(--ink-rgb) / 0.1);
 		box-shadow: 0 40px 100px -50px rgb(var(--ink-rgb) / 0.35);
 		pointer-events: auto;
-		transform-origin: center;
-		animation: swish-open 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+		/* 和文の改行: 文節で折り、最後の行に 1〜2 字だけ残さない (対応ブラウザのみ) */
+		word-break: auto-phrase;
+		text-wrap: pretty;
+	}
+	/* 本文は窓 (紙) より少し遅れて出る。紙が不透明になってから文字が乗る */
+	:global(.is-app) .content-root.as-panel .panel-inner {
+		animation: sheet-content-in 0.34s cubic-bezier(0.16, 1, 0.3, 1) 0.26s both;
+	}
+	@keyframes sheet-content-in {
+		from {
+			opacity: 0;
+			transform: translateY(8px);
+		}
+		to {
+			opacity: 1;
+			transform: none;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		:global(.is-app) .content-root.as-panel .panel-inner {
+			animation: none;
+		}
+	}
+	:global(.is-app) .content-root.as-panel .doc-section:global(.is-closing) .panel-inner,
+	:global(.is-app)
+		.content-root.as-panel
+		.doc-section:global(.is-closing)
+		:global(.panel-head > *) {
+		opacity: 0;
+		transition: opacity 0.11s ease;
+	}
+	/* 本文の行長: 和文で 40 字前後まで */
+	:global(.is-app) .content-root.as-panel .panel-inner p {
+		max-width: 42em;
+	}
+	/* 窓の主題: 欧文の小見出し + 和文の大見出し (表題欄とは重ねない) */
+	:global(.is-app) .content-root.as-panel .sec-label {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 0.85rem;
+		font-family: 'Noto Serif JP', 'Hiragino Mincho ProN', serif;
+		font-size: 24px;
+		line-height: 1.3;
+		letter-spacing: 0.08em;
+		color: #111014;
+	}
+	:global(.is-app) .content-root.as-panel .sec-label::before {
+		content: attr(data-en);
+		width: auto;
+		height: auto;
+		background: none;
+		font-family: 'Michroma', 'Space Grotesk', sans-serif;
+		font-size: 9px;
+		letter-spacing: 0.34em;
+		color: rgb(var(--ink-rgb) / 0.45);
+	}
+	@media (min-width: 768px) {
+		:global(.is-app) .content-root.as-panel .sec-label {
+			font-size: 30px;
+		}
+	}
+	/* 窓の四隅の印 (トンボ)。インクの細線。sakura はレティクル一点のまま */
+	.sheet-marks {
+		position: fixed;
+		inset: 0;
+		z-index: 31;
+		pointer-events: none;
+	}
+	.sheet-marks .mk {
+		position: absolute;
+		left: 0;
+		top: 0;
+		width: 12px;
+		height: 12px;
+		border: 0 solid rgb(var(--ink-rgb) / 0.55);
+		will-change: transform;
+	}
+	.sheet-marks .tl {
+		border-width: 1px 0 0 1px;
+	}
+	.sheet-marks .tr {
+		border-width: 1px 1px 0 0;
+	}
+	.sheet-marks .bl {
+		border-width: 0 0 1px 1px;
+	}
+	.sheet-marks .br {
+		border-width: 0 1px 1px 0;
 	}
 	@media (min-width: 768px) {
 		:global(.is-app) .content-root.as-panel .doc-section {
 			padding: 0 3rem 4rem;
 		}
-	}
-	@keyframes swish-open {
-		0% {
-			clip-path: inset(47% 0 47% 0);
-			opacity: 0;
-			transform: scaleX(0.9);
-		}
-		60% {
-			opacity: 1;
-		}
-		100% {
-			clip-path: inset(0 0 0 0);
-			opacity: 1;
-			transform: scaleX(1);
-		}
-	}
-	/* ウィンドウのタイトルバー */
-	.panel-head {
-		position: sticky;
-		top: 0;
-		z-index: 6;
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		padding: 0.95rem 1.4rem;
-		margin: 0 -1.4rem 2.4rem;
-		background: #ffffff;
-		border-bottom: 1px solid rgb(var(--ink-rgb) / 0.08);
-	}
-	@media (min-width: 768px) {
-		.panel-head {
-			padding: 1rem 3rem;
-			margin: 0 -3rem 3rem;
-		}
-	}
-	.back-btn {
-		font-family: 'Michroma', 'Space Grotesk', 'Noto Sans JP', sans-serif;
-		font-size: 10px;
-		letter-spacing: 0.2em;
-		color: rgb(var(--ink-rgb) / 0.72);
-		transition: color 0.2s ease;
-	}
-	.back-btn:hover {
-		color: #ff2630;
-	}
-	.panel-en {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.6rem;
-		font-family: 'Michroma', 'Space Grotesk', sans-serif;
-		font-size: 10px;
-		letter-spacing: 0.34em;
-		color: rgb(var(--ink-rgb) / 0.45);
-	}
-	.panel-en::before {
-		content: '◢';
-		color: rgb(var(--ink-rgb) / 0.35);
-		font-size: 8px;
 	}
 
 	.stage-vignette {
@@ -1052,13 +1212,11 @@
 		);
 	}
 	.orrery-stage {
-		transition:
-			filter 0.45s ease,
-			opacity 0.45s ease;
+		transition: opacity 0.45s ease;
 	}
+	/* 窓を開いている間、宇宙は薄く残す (ぼかしは使わない: 製図の線をにじませない) */
 	.orrery-stage.dimmed {
-		filter: blur(4px);
-		opacity: 0.45;
+		opacity: 0.6;
 		pointer-events: none;
 	}
 

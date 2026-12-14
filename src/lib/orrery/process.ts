@@ -9,7 +9,7 @@
  * 同じ曲線を GLSL (立体・線・方眼の紙) と SVG のグラデーション (図面の UI) の両方に使う。
  * だから 3D と図面の UI の境目がずれない。
  *
- * BH06: 惑星だけは画面位置ではなく「軌道上の位置」で工程が決まる (frontProcess)。
+ * BH06: 惑星だけは「軌道上の位置」で工程が決まった。BH09 からは画面の左右 (splitProcess)。
  * 軌道の後方では製図、正面 (焦点の位置) に近づくほど進み、正面に着いた瞬間に
  * 帯ごとに完成へスナップする (グリッチ)。立方体と図面の UI は BH05 の画面位置のまま。
  */
@@ -48,14 +48,25 @@ export const stageOf = (p: number) => STAGES.find((s) => p < s.until) ?? STAGES[
  * - 後方 (δ = π) は製図 (p = 0)。正面に近づくほど進むが、着くまでは仕上げ途中 (0.7) で止める。
  * - δ < snap で「到着」: グリッチで完成 (p = 1) にスナップ。δ > release まで完成のまま (ヒステリシス)。
  */
+/**
+ * 製図と完成の分割 (BH09): 画面幅のちょうど真ん中の鉛直線で割る。左半分 = 製図、右半分 = 完成。
+ * 軸の傾き (ロール) にも立方体の位置にも影響されない。
+ * 惑星は中央の線を左から右へ越えた瞬間に、グリッチで完成へスナップする (BH06 の「到着」の置き換え)。
+ * 左半分では、中央の線に近づくほど工程が進む (線の手前で仕上げの途中まで)。
+ */
+export const SPLIT_DIR: [number, number] = [1, 0];
+/** 境目の幅 (画面幅に対する割合)。この幅の中で製図 → 完成の全段を通る */
+export const SPLIT_SPAN = 0.04;
 export const FRONT = {
-	snap: 0.04,
-	release: 0.45,
+	snapX: 0.5, // これより右 (x/W) に入ったら完成
+	releaseX: 0.47, // これより左へ戻ったら解除 (線の上で行き来してもちらつかない幅)
+	reach: 0.32, // 左半分で工程が進み始める距離 (x/W、線から)
 	preMax: 0.7, // 到着前の上限 (仕上げ途中)
 	glitchSec: 0.36 // グリッチの長さ
 } as const;
-export const frontProcess = (delta: number) => {
-	const k = 1 - Math.min(1, Math.max(0, delta / Math.PI));
+/** 左半分での到着前の工程。sx = x/W */
+export const splitProcess = (sx: number) => {
+	const k = 1 - Math.min(1, Math.max(0, (FRONT.snapX - sx) / FRONT.reach));
 	return FRONT.preMax * Math.pow(k, 1.6);
 };
 
@@ -68,8 +79,26 @@ export type Axis = {
 	split: number; // 工程の中央 (p = 0.5) が来る位置 (軸上 0..1)
 	span: number; // p が 0 → 1 に進む軸上の長さ (立体の工程)
 	uiSpan: number; // 図面の UI の工程の長さ (立体より緩やかに、画面の端まで薄れていく)
-	dir: [number, number]; // CSS の座標 (x 右、y 下)。(1,0) = 左→右、(1,-1) = 左下→右上
+	dir: [number, number]; // 正規化した CSS の座標 (x/W 右、y/H 下)。BH09 からは SPLIT_DIR (左 → 右)
 };
+
+/**
+ * 視線の順に工程を進める (BH08)。
+ *
+ * 横書きの画面の視線は Z をたどる: 左上 → 右上 → (斜めに戻って) 左下 → 右下。
+ * 工程 (製図 → 完成) をこの順番にそろえる: 四隅の t が 左上 0、右上 1/3、左下 2/3、右下 1 になるよう、
+ * 画面の正規化座標 (x/W, y/H) で dir = (1, 2) とする。
+ *   t = ((x/W − ½)·1 + (y/H − ½)·2) / 3 + ½
+ *   → 左上 0、右上 ⅓、左下 ⅔、右下 1 (等間隔)
+ * 画面の比によらず同じ式。px で見た向きは比で変わる (横長ほど縦に、縦長ほど対角に寝る)。
+ *   1440×900 → 水平から 72.6°、390×844 → 42.7°
+ */
+export const GAZE_DIR: [number, number] = [1, 2];
+
+/** 軸の向き (px の空間で、真下から右へ何 rad 回っているか)。カメラのロールはこれに合わせる */
+export function gazeAngle(dir: [number, number], W: number, H: number) {
+	return Math.atan2(dir[0] / W, dir[1] / H);
+}
 
 /** 軸上の位置 t (0..1、CSS の linear-gradient と同じ定義) */
 export function axisT(axis: Axis, x: number, y: number, W: number, H: number) {
@@ -99,9 +128,9 @@ export type ProcessUniforms = {
 	uPBandPx: { value: number }; // グリッチの帯の高さ (デバイス px)
 };
 
-/** 立体ごとの工程 (BH06)。uPObj < 0 なら画面位置 (BH05) に従う */
+/** 立体ごとの uniform。BH11: 工程は画面座標で決まり、uPObj は「常に完成」(>= 1、中央のキューブ) の印だけ */
 export type ObjUniforms = {
-	uPObj: { value: number }; // この立体の工程値 (到着前の値)
+	uPObj: { value: number }; // 1 以上 = 常に完成。それ以外は画面の左右に従う
 	uPGlitch: { value: number }; // グリッチの進み 0..1 (負 = なし)
 	uPSeed: { value: number };
 };
@@ -154,19 +183,20 @@ float procT() {
 	return dot(c, uPDir) / (abs(uPDir.x) + abs(uPDir.y)) + 0.5;
 }
 // 工程値 p。読み込み直後は全体が製図から組み上がる (uPBuilt: 0 → 1)
-// 惑星 (uPObj >= 0) は軌道の工程。グリッチ中は画面の横の帯ごとに、到着前の値か完成 (1) かを
-// 選ぶ。帯の選び方は約 45 Hz で変わり、進むほど完成の帯が増える = 「描画が完了していく」
+// グリッチ中は画面の横の帯ごとに、画面の値か完成 (1) かを選ぶ。
+// 帯の選び方は約 45 Hz で変わり、進むほど完成の帯が増える = 「描画が完了していく」
 float procP() {
-	if (uPObj >= 0.0) {
-		float p = uPObj;
-		if (uPGlitch >= 0.0) {
-			float band = floor(gl_FragCoord.y / uPBandPx);
-			float stepN = floor(uPGlitch * 16.0);
-			p = procHash(vec2(band, stepN + uPSeed)) < pow(uPGlitch, 0.8) ? 1.0 : uPObj;
-		}
-		return min(p, uPBuilt);
+	// BH11: 中央のキューブ (uPObj >= 1) は常に完成。読み込みの組み上がりも受けない
+	if (uPObj >= 1.0) return 1.0;
+	// 画面座標そのもので決まる (物体単位ではない)。中央の線をまたぐ形は、形の途中で切り替わる
+	float p = clamp(0.5 + (procT() - uPSplit) / uPSpan, 0.0, 1.0);
+	// 惑星のグリッチ (中央の線を越えた瞬間): 帯ごとに、完成 (1) か画面の値かを選ぶ
+	if (uPGlitch >= 0.0) {
+		float band = floor(gl_FragCoord.y / uPBandPx);
+		float stepN = floor(uPGlitch * 16.0);
+		p = procHash(vec2(band, stepN + uPSeed)) < pow(uPGlitch, 0.8) ? 1.0 : p;
 	}
-	return min(clamp(0.5 + (procT() - uPSplit) / uPSpan, 0.0, 1.0), uPBuilt);
+	return min(p, uPBuilt);
 }
 // 図面の UI 用の工程値 (同じ中心、より長い区間)
 float procPui() {
@@ -370,8 +400,8 @@ export function patchOrbit(mat: THREE.LineBasicMaterial, u: ProcessUniforms) {
 				`{
 					float pU = procPui();
 					diffuseColor.a *= ${LINE_CURVE.orbit};
-					float d = abs(mod(vAng - uPFrontAz + 3.14159265, 6.2831853) - 3.14159265);
-					float k = 1.0 - smoothstep(0.35, 2.4, d);
+					// BH09: 左半分は点線 (製図)、右半分は実線 (完成)。中央の線の前後で切り替わる
+					float k = smoothstep(0.44, 0.56, gl_FragCoord.x / uPRes.x);
 					if (fract(vDist / 0.16) > mix(0.42, 1.01, smoothstep(0.3, 0.8, k))) discard;
 					diffuseColor.a *= mix(0.45, 1.0, k);
 				}

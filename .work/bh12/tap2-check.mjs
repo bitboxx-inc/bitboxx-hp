@@ -1,0 +1,18 @@
+import { chromium } from '@playwright/test';
+const b = await chromium.launch({ channel: 'chrome', args: ['--enable-gpu', '--ignore-gpu-blocklist'] });
+const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+const page = await ctx.newPage();
+await page.addInitScript(() => (window.__orreryTune = { t0: 12, freeze: true }));
+await page.goto('http://localhost:4173/');
+await page.waitForSelector('[data-model="loaded"]');
+await page.waitForTimeout(2600);
+const st = await page.evaluate(() => window.__orreryInfo.planets());
+const i = st.findIndex((p) => !p.focus && !p.proj.occluded && p.proj.x > 40 && p.proj.x < 350);
+const { x, y } = st[i].proj;
+await page.touchscreen.tap(x, y);
+await page.waitForTimeout(300);
+const url1 = page.url();
+await page.touchscreen.tap(x, y);
+await page.waitForTimeout(1800);
+console.log('tap1 url', url1, '→ tap2 url', page.url(), 'dialog', await page.locator('[role="dialog"]').count());
+await b.close();

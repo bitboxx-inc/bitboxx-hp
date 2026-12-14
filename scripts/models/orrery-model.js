@@ -1,4 +1,4 @@
-// BH04: 「!?」立方体と 5 つのプラトン立体を手続きで作る (ブラウザで動く ES モジュール)。
+// BH04: 「!?」立方体と 5 つの立体 (BH11: 四面体をやめて円柱 + 4 つのプラトン立体) を手続きで作る (ブラウザで動く ES モジュール)。
 // build-orrery.mjs が headless Chrome で読み込み、GLB に書き出す。外部素材は使わない。
 // 同じ引数 (seed / texSize) なら同じモデルになる。
 import * as THREE from 'three';
@@ -11,7 +11,7 @@ export const PARAMS = {
 	frame: { tube: 0.0105, tubeSides: 10, node: 0.019 },
 	// 立体の大きさ (外接球の半径相当)。BH01〜03 と同じ寸法
 	solids: {
-		tetra: 0.4,
+		cylinder: [0.25, 0.46], // 半径・高さ (BH11: 四面体の置き換え。外接球は四面体とほぼ同じ)
 		octa: 0.36,
 		hexa: 0.42, // 一辺
 		dodeca: 0.32,
@@ -147,8 +147,8 @@ function buildCube(texSize) {
 function solidGeometry(kind) {
 	const s = PARAMS.solids;
 	switch (kind) {
-		case 'tetra':
-			return new THREE.TetrahedronGeometry(s.tetra);
+		case 'cylinder':
+			return new THREE.CylinderGeometry(s.cylinder[0], s.cylinder[0], s.cylinder[1], 48, 1);
 		case 'octa':
 			return new THREE.OctahedronGeometry(s.octa);
 		case 'hexa':
@@ -161,9 +161,10 @@ function solidGeometry(kind) {
 }
 
 /** 稜線に沿った管 + 頂点の球 = 黒い金属の枠。1 つの形状に結合 (描画は 1 回) */
-function frameGeometry(geo) {
+function frameGeometry(geo, nodes = true) {
 	const { tube, tubeSides, node } = PARAMS.frame;
-	const edges = new THREE.EdgesGeometry(geo, 1);
+	// 30°: 多面体の稜はすべて拾い (正二十面体でも 41.8°)、円柱の側面の継ぎ目 (7.5°) は拾わない = 縁の輪 2 本
+	const edges = new THREE.EdgesGeometry(geo, 30);
 	const p = edges.attributes.position;
 	const parts = [];
 	const verts = new Map();
@@ -186,11 +187,13 @@ function frameGeometry(geo) {
 				v
 			);
 	}
-	for (const v of verts.values()) {
-		const sph = new THREE.SphereGeometry(node, 12, 8);
-		sph.translate(v.x, v.y, v.z);
-		parts.push(sph);
-	}
+	// 円柱の縁は滑らかな輪なので、頂点の球は付けない
+	if (nodes)
+		for (const v of verts.values()) {
+			const sph = new THREE.SphereGeometry(node, 12, 8);
+			sph.translate(v.x, v.y, v.z);
+			parts.push(sph);
+		}
 	for (const g of parts) g.deleteAttribute('uv');
 	return mergeVertices(mergeGeometries(parts.map((g) => g.toNonIndexed())));
 }
@@ -220,7 +223,7 @@ function buildSolid(kind) {
 	);
 	glass.name = `${kind}-glass`;
 	const frame = new THREE.Mesh(
-		frameGeometry(geo),
+		frameGeometry(geo, kind !== 'cylinder'),
 		new THREE.MeshStandardMaterial({
 			name: 'ink-anodized-metal',
 			color: PARAMS.ink,
@@ -238,7 +241,7 @@ export function buildOrrery({ texSize = 1024 } = {}) {
 	const root = new THREE.Scene();
 	root.name = 'bitboxx-orrery';
 	root.add(buildCube(texSize));
-	for (const k of ['tetra', 'octa', 'hexa', 'dodeca', 'icosa']) root.add(buildSolid(k));
+	for (const k of ['cylinder', 'octa', 'hexa', 'dodeca', 'icosa']) root.add(buildSolid(k));
 	return root;
 }
 
