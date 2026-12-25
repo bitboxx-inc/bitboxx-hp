@@ -189,6 +189,7 @@
 	let showIntro = true; // 初回描画のチラつきを覆う幕 (mounted で消える)
 	let view: ViewId | null = null;
 	let orrery: Orrery;
+	let noticeEl: HTMLElement; // 休業のお知らせ。惑星のラベルがこの下に入らないよう Orrery に渡す
 
 	// お知らせ (NEWS)。惑星ではないので view として別扱いする。
 	const latestNews = newsIndex[0] ?? null;
@@ -468,10 +469,25 @@
 		株式会社bitboxx — Excellent / Kawaii / Unique. 東京・日本橋のエンジニアリング会社
 	</h1>
 
+	<!-- 年末年始休業のお知らせ (BH15)。文書版では先頭の節、アプリでは HUD 上部の枠として出る。
+	     掲載を終えるときは、この aside・noticeEl (Orrery の avoidTop)・.holiday-notice の CSS を外す。 -->
+	<aside class="holiday-notice font-mincho" aria-labelledby="holiday-title" bind:this={noticeEl}>
+		<h2 id="holiday-title">年末年始休業のお知らせ</h2>
+		<p>
+			誠に勝手ながら、12月29日（月）から1月4日（日）まで年末年始休業とさせていただきます。休業期間中のお問い合わせにつきましては、1月5日（月）以降に順次対応いたします。
+		</p>
+	</aside>
+
 	<!-- ── 宇宙 (オアリー) — ハイドレーション後のみ ── -->
 	{#if mounted}
 		<div class="orrery-stage fixed inset-0 z-0" class:dimmed={view} style="background:#ffffff">
-			<Orrery bind:this={orrery} items={planets} paused={!!view} on:select={onSelect} />
+			<Orrery
+				bind:this={orrery}
+				items={planets}
+				paused={!!view}
+				avoidTop={noticeEl}
+				on:select={onSelect}
+			/>
 			<!-- 四隅だけ柔らかい面 (#F6F6F4) に寄せる。中央の白を広く残し、立体の白い面と地を分ける -->
 			<div
 				class="stage-vignette pointer-events-none absolute inset-0 z-[5]"
@@ -942,6 +958,86 @@
 		width: 34px;
 		height: 1px;
 		background: linear-gradient(90deg, rgb(var(--ink-rgb) / 0.5), rgb(var(--ink-rgb) / 0));
+	}
+
+	/* ── 年末年始休業のお知らせ (BH15) ── */
+	.holiday-notice {
+		margin: 2.5rem 1.5rem 0;
+		padding: 0.7rem 0.9rem 0.75rem;
+		background: #ffffff;
+		border: 1px solid rgb(var(--ink-rgb) / 0.18);
+		border-left: 2px solid #ff2630;
+	}
+	.holiday-notice h2 {
+		font-size: 13px;
+		line-height: 1.4;
+		letter-spacing: 0.08em;
+		color: rgb(var(--ink-rgb));
+	}
+	.holiday-notice p {
+		margin-top: 0.3rem;
+		font-size: 11px;
+		line-height: 1.65;
+		color: rgb(var(--ink-rgb) / 0.8);
+	}
+	@media (min-width: 768px) {
+		.holiday-notice {
+			margin: 2.5rem 2.5rem 0;
+		}
+	}
+	/* アプリ: ロゴ・NEWS の帯のすぐ下。操作は下のオアリーへ通す */
+	:global(.is-app) .holiday-notice {
+		position: fixed;
+		z-index: 10;
+		top: 6.75rem;
+		left: 1.25rem;
+		right: 1.25rem;
+		margin: 0;
+		pointer-events: none;
+	}
+	@media (min-width: 768px) {
+		:global(.is-app) .holiday-notice {
+			top: 7.75rem;
+			left: 2.25rem;
+			right: 2.25rem;
+		}
+	}
+	/* 横に余裕がある画面・背の低い横画面: NEWS と EST の間 (上部中央) に収める */
+	@media (min-width: 1024px), (min-width: 768px) and (max-height: 500px) {
+		:global(.is-app) .holiday-notice {
+			top: 1rem;
+			left: 50%;
+			right: auto;
+			width: min(35rem, 46vw);
+			transform: translateX(-50%);
+		}
+	}
+	/* 背の低い横画面は中央だと NEWS に掛かるので、NEWS と EST の間を左右の余白で取る */
+	@media (min-width: 768px) and (max-width: 1023px) and (max-height: 500px) {
+		:global(.is-app) .holiday-notice {
+			left: 17rem;
+			right: 12.25rem;
+			width: auto;
+			transform: none;
+		}
+	}
+	@media (min-width: 640px) and (max-width: 767px) and (max-height: 500px) {
+		:global(.is-app) .holiday-notice {
+			top: 0.75rem;
+			left: 14.25rem;
+			right: 7.75rem;
+		}
+	}
+	@media (min-width: 1280px) {
+		:global(.is-app) .holiday-notice {
+			top: 1.5rem;
+		}
+		.holiday-notice h2 {
+			font-size: 14px;
+		}
+		.holiday-notice p {
+			font-size: 12px;
+		}
 	}
 
 	/* ── お知らせ「交信ビーコン」(HUD 左上・ロゴ直下) ── */
