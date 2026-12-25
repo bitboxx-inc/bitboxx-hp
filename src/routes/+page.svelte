@@ -1028,6 +1028,13 @@
 			right: 7.75rem;
 		}
 	}
+	/* さらに小さい横画面 (568×320 など): 全幅だと高さの半分をふさぐので、NEWS の右・EST の下に置く */
+	@media (max-width: 639px) and (max-height: 500px) and (orientation: landscape) {
+		:global(.is-app) .holiday-notice {
+			top: 3rem;
+			left: 14.25rem;
+		}
+	}
 	@media (min-width: 1280px) {
 		:global(.is-app) .holiday-notice {
 			top: 1.5rem;

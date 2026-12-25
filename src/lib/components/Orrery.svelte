@@ -73,7 +73,7 @@
 	import { createGlitch } from '$lib/orrery/glitch';
 
 	export let items: OrreryItem[] = [];
-	export let avoidTop: HTMLElement | null = null; // 画面上部の掲示。ラベルはこの下端より下に置く
+	export let avoidTop: HTMLElement | null = null; // 画面上部の掲示。ラベルも惑星もこれを避ける
 	/** コンテンツのウィンドウを開いている間は true (描画を止める) */
 	export let paused = false;
 
@@ -645,6 +645,77 @@
 		};
 		resize();
 
+		// 掲示 (avoidTop) を惑星が横切らないように、構図を下げ、足りなければ縮める (BH15)。
+		// 公転とカメラの方位はどの組み合わせも起こり得るので、「全軌道 × 全方位」の通り道で判定する。
+		// レンズのシフトとズームだけを使う (カメラの位置は変えない = 透視も軌道の傾きも変わらない)。
+		// 掲示がなければ何もしない。
+		const AVOID_GAP = 10; // 惑星と掲示の間に空ける余白 [px]
+		let fitKey = '';
+		const fitBelowNotice = (n: Box) => {
+			const key = [W, H, n.x0, n.y0, n.x1, n.y1].map(Math.round).join();
+			if (key === fitKey || !W || !H) return;
+			fitKey = key;
+			const c = new THREE.PerspectiveCamera(camera.fov, W / H, 0.1, 120);
+			const pf = Math.min(1, Math.max(0, (1 - W / H) / 0.42));
+			const dist = CAM_DIST * (1 + pf * 0.42);
+			const paths = ORBITS.slice(0, items.length).map((o) => orbitPath(o, 48));
+			const a = new THREE.Vector3(),
+				b = new THREE.Vector3(),
+				up = new THREE.Vector3();
+			// 通り道の円 (画面の中心からの x, y と半径 r)。仰角はポインタで ±0.05 動く
+			const pts: number[] = [];
+			let bottom = 0;
+			for (const de of [-0.05, 0, 0.05])
+				for (let k = 0; k < 48; k++) {
+					const az = (k / 48) * Math.PI * 2,
+						el = CAM_EL + pf * 0.12 + de;
+					c.position
+						.set(Math.cos(az) * Math.cos(el), Math.sin(el), Math.sin(az) * Math.cos(el))
+						.multiplyScalar(dist);
+					c.lookAt(ORIGIN);
+					c.rotateZ(rollTarget);
+					c.updateMatrixWorld();
+					up.setFromMatrixColumn(c.matrixWorld, 1).multiplyScalar(0.4);
+					for (const path of paths)
+						for (let j = 0; j < path.length; j += 3) {
+							a.set(path[j], path[j + 1], path[j + 2]);
+							b.copy(a).add(up).project(c);
+							a.project(c);
+							const y = (-a.y * H) / 2;
+							const r = Math.hypot(((a.x - b.x) * W) / 2, ((a.y - b.y) * H) / 2);
+							pts.push((a.x * W) / 2, y, r);
+							bottom = Math.max(bottom, y + r);
+						}
+				}
+			// 倍率 z のとき、掲示に触れないために下げる量
+			const shiftFor = (z: number) => {
+				let d = 0;
+				for (let j = 0; j < pts.length; j += 3) {
+					const x = W / 2 + pts[j] * z,
+						R = pts[j + 2] * z + AVOID_GAP;
+					const dx = Math.max(n.x0 - x, 0, x - n.x1);
+					if (dx < R) d = Math.max(d, n.y1 + Math.sqrt(R * R - dx * dx) - (H / 2 + pts[j + 1] * z));
+				}
+				return d;
+			};
+			// 下端は規約リンクの上まで。横長はもともとそれより下を通るので、今より下げないだけにする
+			const limit = W < H ? H - 44 : Math.max(H - 44, H / 2 + bottom);
+			const fits = (z: number) => H / 2 + bottom * z + shiftFor(z) <= limit;
+			let zoom = 1;
+			if (!fits(1)) {
+				let lo = 0.3,
+					hi = 1;
+				for (let k = 0; k < 8; k++) {
+					const m = (lo + hi) / 2;
+					if (fits(m)) lo = m;
+					else hi = m;
+				}
+				zoom = lo;
+			}
+			camera.zoom = zoom;
+			camera.setViewOffset(W, H, 0, -shiftFor(zoom), W, H); // 投影行列もここで更新される
+		};
+
 		// ラベルの実寸 + HUD の安全域。毎フレーム測るとレイアウトを強制するので、
 		// リサイズ時とフォント読込後にだけ測る。
 		let labelHalf: { w: number; h: number }[] = [];
@@ -657,10 +728,17 @@
 			}));
 			// 上: ロゴ / お知らせ / EST の帯。下: 読み出しパネルと規約リンクの帯
 			const hr = host.getBoundingClientRect();
-			safeTop = Math.max(
-				W < 768 ? 104 : 120,
-				avoidTop ? avoidTop.getBoundingClientRect().bottom - hr.top + 8 : 0
-			);
+			safeTop = W < 768 ? 104 : 120;
+			if (avoidTop) {
+				const n = avoidTop.getBoundingClientRect();
+				safeTop = Math.max(safeTop, n.bottom - hr.top + 8);
+				fitBelowNotice({
+					x0: n.left - hr.left,
+					y0: n.top - hr.top,
+					x1: n.right - hr.left,
+					y1: n.bottom - hr.top
+				});
+			}
 			const panels = [readoutEl, camPanelEl].filter((e) => e && e.offsetParent !== null);
 			const top = panels.length
 				? Math.min(...panels.map((e) => e.getBoundingClientRect().top - hr.top))
@@ -672,6 +750,13 @@
 			measureLabels();
 			still();
 		});
+		// 掲示の高さは和文フォントが届くと変わることがある
+		const noticeRo = new ResizeObserver(() => {
+			measureLabels();
+			still();
+			drawOnce();
+		});
+		if (avoidTop) noticeRo.observe(avoidTop);
 
 		const projectPx = (v: THREE.Vector3) => {
 			tmp.copy(v).project(camera);
@@ -1324,7 +1409,7 @@
 						return { stage: `${st.n} ${st.name}`, p: fx(pv, 2) };
 					})()
 				};
-				const vfov = camera.fov;
+				const vfov = camera.getEffectiveFOV(); // 掲示を避けるズームも焦点距離に含める
 				cam = {
 					az: deg(((((camAz * 180) / Math.PI) % 360) + 360) % 360),
 					el: deg((camEl * 180) / Math.PI),
@@ -1594,6 +1679,7 @@
 			cancelAnimationFrame(raf);
 			cancelAnimationFrame(stillRaf);
 			io.disconnect();
+			noticeRo.disconnect();
 			document.removeEventListener('visibilitychange', onVis);
 			host.removeEventListener('pointermove', onMove);
 			host.removeEventListener('pointerleave', onLeave);
