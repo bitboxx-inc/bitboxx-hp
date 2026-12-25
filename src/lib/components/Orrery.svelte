@@ -73,6 +73,7 @@
 	import { createGlitch } from '$lib/orrery/glitch';
 
 	export let items: OrreryItem[] = [];
+	export let avoidTop: HTMLElement | null = null; // 画面上部の掲示。ラベルはこの下端より下に置く
 	/** コンテンツのウィンドウを開いている間は true (描画を止める) */
 	export let paused = false;
 
@@ -655,8 +656,11 @@
 				h: (el?.offsetHeight ?? 0) / 2
 			}));
 			// 上: ロゴ / お知らせ / EST の帯。下: 読み出しパネルと規約リンクの帯
-			safeTop = W < 768 ? 104 : 120;
 			const hr = host.getBoundingClientRect();
+			safeTop = Math.max(
+				W < 768 ? 104 : 120,
+				avoidTop ? avoidTop.getBoundingClientRect().bottom - hr.top + 8 : 0
+			);
 			const panels = [readoutEl, camPanelEl].filter((e) => e && e.offsetParent !== null);
 			const top = panels.length
 				? Math.min(...panels.map((e) => e.getBoundingClientRect().top - hr.top))
